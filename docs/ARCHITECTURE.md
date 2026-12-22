@@ -52,6 +52,8 @@ src/
 
 ### 桥接约束
 
+[M0 实测](M0_BRIDGE.md) 已确认独立 stdio 服务与桌面运行时的加载状态不同。忙闲必须保留「未知」分支。实验队列中的 clientUserMessageId 可以关联消息，不能保证去重。
+
 优先研究 [App Server 协议](https://developers.openai.com/codex/app-server/) 的账号、额度与会话接口及 [CLI 的 queue 命令](https://developers.openai.com/codex/cli/reference/)。协议存在不保证能访问现有桌面端、证明会话归属或取得接收回执。
 
 - 不从空白连接、全局会话目录或最近活跃记录推定当前桌面账号。辅助功能仅在获授权时读取必要界面信息。
