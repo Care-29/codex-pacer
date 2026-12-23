@@ -11,6 +11,8 @@ pub struct Host {
     pub config: Inputs,
     pub latest: Option<Report>,
     pub error: bool,
+    pub notice: Option<String>,
+    pub deferred: Vec<codex_pacer_core::guard::Key>,
 }
 pub struct Service(pub Mutex<Host>);
 pub fn now() -> i64 {
@@ -33,6 +35,7 @@ pub fn minute(n: i64) -> Option<usize> {
 pub fn start(app: tauri::AppHandle, epoch: Epoch, bg_smoke: bool) {
     std::thread::spawn(move || {
         loop {
+            let mut route = None;
             {
                 let host = app.state::<Service>();
                 let core = app.state::<Core>();
@@ -47,6 +50,13 @@ pub fn start(app: tauri::AppHandle, epoch: Epoch, bg_smoke: bool) {
                     Ok(report) => {
                         let done =
                             bg_smoke && report.delivered.iter().any(|id| id == "background-smoke");
+                        let mut keys = std::mem::take(&mut h.deferred);
+                        keys.extend(report.guard.notify.iter().copied());
+                        if !keys.is_empty() {
+                            if let Ok((_, rules)) = r.guard_rules(&epoch) {
+                                route = crate::guarddesk::prepare(&keys, &rules, &mut h.notice);
+                            }
+                        }
                         h.error = false;
                         h.latest = Some(report);
                         if done {
@@ -59,6 +69,11 @@ pub fn start(app: tauri::AppHandle, epoch: Epoch, bg_smoke: bool) {
                         h.latest = None;
                         h.error = true
                     }
+                }
+            }
+            if !bg_smoke && !app.state::<crate::Smoke>().0 {
+                if let Some(route) = route {
+                    crate::guarddesk::deliver(&app, route);
                 }
             }
             std::thread::sleep(std::time::Duration::from_secs(1));

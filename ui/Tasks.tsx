@@ -22,7 +22,7 @@ export function Tasks({s,plans,report,run,disabled}:Props){
  <button disabled={!body.trim()} onClick={save}>{kind==='draft'?'保存草稿':'保存安排'}</button>{id&&<button onClick={clear}>放弃编辑</button>}</fieldset>
  <h3>待处理任务 · {s.tasks.length}</h3><ul>{s.tasks.map(t=>{const p=plans.find(x=>x.id===t.id),a=s.unresolved.find(x=>x.task===t.id),r=report?.rows.find(x=>x.id===t.id)?.state;
  const state=a?'Unknown':r==='Unknown'?'Ready':p?.paused?'Paused':r;const act=(kind:string)=>run(()=>fixture.action(s.epoch,t,{kind,...(kind==='copy'?{new_id:crypto.randomUUID()}:{} )}));
- return <li key={t.id}><strong>{t.target}</strong> · {p?new Date(p.due*1000).toLocaleString():'草稿'} · {p?status[state??'NotDue']??state:'未排程'} · {t.id.slice(0,8)}
+ return <li key={t.id}><strong>{t.target}</strong> · {p?new Date(p.due*1000).toLocaleString():'草稿'} · {p?status[state??'NotDue']??state:'未排程'} · {t.id.slice(0,8)}<p>{t.preview}</p>
  {a?<div>可能已经模拟送达，请先核对；重发可能产生重复。<button onClick={()=>confirm({t,kind:'received',attempt:a.id})}>已收到，移除</button><button onClick={()=>confirm({t,kind:'not_received',attempt:a.id})}>确认未收到，重新发送</button></div>:
  <div><button onClick={()=>edit(t,p)}>编辑</button><button onClick={()=>act('copy')}>复制为草稿</button>
  {p&&<button onClick={()=>run(()=>plansApi.pause(s.epoch,t,!p.paused))}>{p.paused?'恢复':'暂停'}</button>}

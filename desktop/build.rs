@@ -2,8 +2,11 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rerun-if-changed=native/lifecycle.h");
         println!("cargo:rerun-if-changed=native/lifecycle.m");
+        println!("cargo:rerun-if-changed=native/notifications.m");
+        println!("cargo:rustc-link-lib=framework=UserNotifications");
         cc::Build::new()
             .file("native/lifecycle.m")
+            .file("native/notifications.m")
             .flag("-fobjc-arc")
             .flag("-fblocks")
             .compile("pacer_present");

@@ -92,6 +92,7 @@ pub struct Key {
 }
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Response {
+    StopNow,
     Allow,
     SnoozeUntil(i64),
     AllowWindow,
@@ -121,6 +122,11 @@ impl Guard {
     pub fn respond(&mut self, key: Key, response: Response, now: i64) -> Result<()> {
         if !self.active.contains(&key) {
             return Err(Error::Stale);
+        }
+        if response == Response::StopNow {
+            self.stopped.insert(key);
+            self.pending.remove(&key);
+            return Ok(());
         }
         if let Response::SnoozeUntil(t) = response {
             if t <= now {
@@ -243,6 +249,7 @@ impl Guard {
         }
         out.stopped = !self.stopped.is_empty();
         if out.stopped {
+            out.pause_new = true;
             out.deadline = None;
         }
         out

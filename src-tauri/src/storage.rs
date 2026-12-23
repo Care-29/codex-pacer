@@ -8,6 +8,7 @@ const CLAIM: &str = include_str!("../sql/claim_attempt.sql");
 const RECOVER: &str = include_str!("../sql/recover_attempts.sql");
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Task {
+    pub preview: String,
     pub id: String,
     pub target: String,
     pub version: i64,
@@ -91,7 +92,7 @@ impl Store {
                     .0;
                 tx.execute_batch(ddl)?;
             }
-            1..=4 => {
+            1..=5 => {
                 tx.prepare("SELECT account_key,task_id,target_id,version,body FROM tasks LIMIT 0")?;
                 tx.prepare(RECOVER)?;
             }
@@ -109,6 +110,10 @@ impl Store {
             tx.execute_batch(include_str!("../sql/0004_fixture.sql"))?;
         }
         tx.prepare("SELECT last_at,online FROM fixture_clock LIMIT 0")?;
+        if version < 5 {
+            tx.execute_batch(include_str!("../sql/0005_fixture_config.sql"))?;
+        }
+        tx.prepare("SELECT json FROM fixture_config LIMIT 0")?;
         tx.commit()?;
         Ok(Self { db })
     }
@@ -116,10 +121,16 @@ impl Store {
         let tx = self.db.transaction()?;
         let tasks = {
             let mut st = tx.prepare(
-                "SELECT task_id,target_id,version FROM tasks WHERE account_key=? ORDER BY task_id",
+                "SELECT task_id,target_id,version,substr(body,1,80) FROM tasks WHERE account_key=? ORDER BY task_id",
             )?;
             let rows = st.query_map([key], |r| {
                 Ok(Task {
+                    preview: r
+                        .get::<_, String>(3)?
+                        .lines()
+                        .next()
+                        .unwrap_or("")
+                        .to_owned(),
                     id: r.get(0)?,
                     target: r.get(1)?,
                     version: r.get(2)?,

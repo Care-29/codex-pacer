@@ -1,0 +1,54 @@
+import {useState} from 'react';
+import type {Report} from './fixture';
+import {guards,type Inputs,type Level,type Rule,type Settings} from './guards';
+type Props={epoch:string;s:Settings;r:Report|null;run:(f:()=>Promise<void>)=>void};
+const actions={Notify:'系统通知',Alert:'面板提醒',Countdown:'倒计时暂停',Stop:'立即暂停'};
+const wlabel=(w:Level['window'])=>w==='FiveHours'?'5 小时':'每周';
+const fmt=(m:number)=>[Math.floor(m/60),m%60].map(n=>String(n).padStart(2,'0')).join(':');
+const min=(v:string)=>{const [h,m]=v.split(':').map(Number);return h*60+m};
+const time=(t:number)=>new Date(t*1000).toLocaleString();
+const newId=()=>crypto.getRandomValues(new Uint32Array(1))[0];
+const newRule=():Rule=>({revision:newId(),days:127,all_day:true,start:540,end:1080,levels:[{id:1,window:'FiveHours',threshold:20,action:'Countdown'},{id:2,window:'Week',threshold:10,action:'Alert'}]});
+export function GuardDesk({epoch,s,r,run}:Props){
+ const [draft,edit]=useState<Rule[]|null>(null),[base,setBase]=useState(0),[inputs,setInputs]=useState<Inputs|null>(null),[used,setUsed]=useState(false);
+ const rows=draft??s.rules,cfg=inputs??s.inputs;const set=(n:number,x:Rule)=>edit(rows.map((r,i)=>i===n?x:r));
+ const change=(p:Partial<Inputs>)=>setInputs({...cfg,...p});
+ const reading=(p:number)=>s.inputs.online&&s.inputs.fresh?(used?100-p:p)+'%':'暂不可用';
+ const act=r?.guard;
+ return <section aria-label="额度保护"><h2>额度与保护</h2><div className="quota">
+ <div><b>5 小时{used?'已用':'剩余'} {reading(s.inputs.five)}</b><small>模拟重置 {r?time(r.five_reset):'读取中'}</small></div>
+ <div><b>每周{used?'已用':'剩余'} {reading(s.inputs.week)}</b><small>模拟重置 {r?time(r.week_reset):'读取中'}</small></div></div>
+ <label><input type="checkbox" checked={used} onChange={e=>setUsed(e.target.checked)}/>显示已用比例（规则始终按剩余比例）</label>
+ <p>本地检查：{r?time(r.now):'等候后台运行'}。{act?.stale?'额度数据失效，暂停新的模拟投递。':act?.exhausted?'额度已耗尽，放行也不会派发。':act?.stopped?'已暂停 Pacer 模拟发送。':act?.pause_new?'保护条件命中，阻止新的模拟投递。':'无额度阻断。'}</p>
+ {s.notice&&<p role="status">{s.notice}</p>}
+ {act&&act.active.length>0&&<aside aria-label="当前保护"><strong>当前命中的阈值</strong>{act.deadline!==null&&<p>核心倒计时：{Math.max(0,act.deadline-(r?.now??0))} 秒。关闭窗口不会放行。</p>}
+ {act.active.map(k=>{const rule=s.rules.find(v=>v.revision===k.rule),lv=rule?.levels.find(l=>l.id===k.threshold&&l.window===k.window);if(!lv)return null;
+ return <div key={[k.rule,k.window,k.cycle,k.threshold].join('/')}><b>{wlabel(k.window)}剩余 ≤ {lv.threshold}% · {actions[lv.action]}</b>
+ <div><button onClick={()=>run(()=>guards.reply(epoch,s.version,k,'Allow'))}>放行此阈值</button><button onClick={()=>run(()=>guards.reply(epoch,s.version,k,'Snooze'))}>15 分钟后提醒</button><button onClick={()=>run(()=>guards.reply(epoch,s.version,k,'Window'))}>本窗口本周期不拦截</button>
+ {lv.action==='Countdown'&&!act.stopped&&<button onClick={()=>run(()=>guards.reply(epoch,s.version,k,'Stop'))}>现在暂停 Pacer</button>}</div></div>})}
+ <small>只控制本地模拟发送，不中断 Codex 正在运行的工作。</small></aside>}
+ <details><summary>保护规则 · {s.rules.length} 条</summary>
+ {draft===null?<><ul>{s.rules.map((r,i)=><li key={r.revision}>规则 {i+1} · {r.all_day?'全天':fmt(r.start)+'–'+fmt(r.end)} · {r.levels.length} 个阈值</li>)}</ul>
+ <button onClick={()=>{setBase(s.version);edit(structuredClone(s.rules))}}>编辑规则</button></>:
+ <><p>时段按本地星期，结束早于开始表示跨午夜。两个生效时段不能重叠。</p>
+ {rows.map((rule,idx)=><fieldset key={rule.revision}><legend>规则 {idx+1}</legend><div className="days">{['一','二','三','四','五','六','日'].map((d,n)=><label key={d}><input type="checkbox" checked={!!(rule.days&(1<<n))} onChange={()=>set(idx,{...rule,days:rule.days^(1<<n)})}/>{d}</label>)}</div>
+ <label><input type="checkbox" checked={rule.all_day} onChange={e=>set(idx,{...rule,all_day:e.target.checked})}/>全天</label>
+ {!rule.all_day&&<div><label>开始 <input type="time" value={fmt(rule.start)} onChange={e=>set(idx,{...rule,start:min(e.target.value)})}/></label><label>结束 <input type="time" value={fmt(rule.end)} onChange={e=>set(idx,{...rule,end:min(e.target.value)})}/></label></div>}
+ <p>每个窗口独立设置；删除某窗口的全部阈值即可禁用。</p>{rule.levels.map((l,j)=>{
+ const lev=(delta:Partial<Level>)=>set(idx,{...rule,levels:rule.levels.map((x,i)=>i===j?{...x,...delta}:x)});
+ return <div key={l.id} className="level"><label>额度窗口 <select value={l.window} onChange={e=>lev({window:e.target.value as Level['window']})}><option value="FiveHours">5 小时</option><option value="Week">周</option></select></label>
+ <label>剩余 ≤ <input type="number" min="0" max="100" step="0.1" value={l.threshold} onChange={e=>lev({threshold:e.target.valueAsNumber})}/>%</label>
+ <label>动作 <select value={l.action} onChange={e=>lev({action:e.target.value as Level['action']})}>{Object.entries(actions).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
+ <button onClick={()=>set(idx,{...rule,levels:rule.levels.filter((_,i)=>i!==j)})}>删除阈值</button></div>})}
+ <button onClick={()=>set(idx,{...rule,levels:[...rule.levels,{id:newId(),window:'Week',threshold:10,action:'Notify'}]})}>增加阈值</button>
+ <button onClick={()=>edit(rows.filter((_,i)=>i!==idx))}>移除规则</button></fieldset>)}
+ <button onClick={()=>edit([...rows,newRule()])}>新增规则</button><button onClick={()=>run(async()=>{await guards.setRules(epoch,base,rows);edit(null)})}>保存全部规则</button><button onClick={()=>edit(null)}>取消编辑</button></>}</details>
+ <details><summary>模拟数据与接收结果</summary><p>只影响当前演示，收到模拟回执才移除任务。</p><fieldset><legend>模拟输入</legend>
+ {(['five','week'] as const).map(k=><label key={k}>{k==='five'?'5 小时':'每周'}剩余 % <input type="number" min="0" max="100" step="0.1" value={cfg[k]} onChange={e=>change({[k]:e.target.valueAsNumber})}/></label>)}
+ <label>倒计时（秒） <input type="number" min="1" max="3600" value={cfg.countdown} onChange={e=>change({countdown:e.target.valueAsNumber})}/></label>
+ {([['online','模拟网络连通'],['fresh','模拟额度为新鲜数据'],['idle','模拟目标空闲']] as const).map(([k,label])=><label key={k}><input type="checkbox" checked={cfg[k]} onChange={e=>change({[k]:e.target.checked})}/>{label}</label>)}
+ <label>模拟投递结果 <select value={cfg.reply} onChange={e=>change({reply:e.target.value as Inputs['reply']})}>{Object.entries({Accepted:'收到回执',LostAck:'回执丢失，下次核对成功',Unknown:'结果未知，不自动重发',Rejected:'明确拒收'}).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
+ <button onClick={()=>run(async()=>{await guards.setInputs(epoch,cfg);setInputs(null)})}>应用模拟数据</button></fieldset></details>
+ <p>系统通知：{['未请求授权','已允许','已拒绝，改在面板提示','不可用，改在面板提示'][s.permission]??'不可用'}。不会显示任务正文。</p>
+ {s.permission===0&&<button onClick={()=>run(()=>guards.notify(epoch))}>启用系统通知</button>}</section>
+}

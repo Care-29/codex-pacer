@@ -3,6 +3,12 @@ use std::sync::Mutex;
 use tauri::{Manager, State};
 
 mod background;
+mod guarddesk;
+mod saved_lock;
+use guarddesk::{
+    fixture_enable_notifications, fixture_guard_reply, fixture_set_inputs, fixture_set_rules,
+    fixture_settings,
+};
 #[cfg(target_os = "macos")]
 mod lifecycle;
 use background::{fixture_report, save_editor, task_action};
@@ -24,7 +30,9 @@ fn finish_smoke(
         return Err("not_in_smoke_mode");
     }
     if ok {
-        println!("pacer ui smoke: embedded React + native IPC + synthetic plan OK");
+        println!(
+            "pacer ui smoke: React editor + rules + native IPC + guard denial/countdown/resume OK"
+        );
         app.exit(0);
     } else {
         eprintln!("pacer ui smoke: failed");
@@ -211,7 +219,7 @@ fn main() {
         })
         .manage(Smoke(smoke))
         .setup(move |app| {
-            let store = if demo && !persistent {
+            let store = if demo && (!persistent || smoke || bg_smoke) {
                 Store::memory()
             } else {
                 let base = app.path().app_local_data_dir()?;
@@ -223,6 +231,11 @@ fn main() {
                 }))
             }
             .map_err(|e| std::io::Error::other(code(e)))?;
+            if persistent && !smoke && !bg_smoke {
+                app.manage(saved_lock::acquire(
+                    &app.path().app_local_data_dir()?.join("fixture-demo"),
+                )?);
+            }
             let mut runtime = Runtime::new(store);
             if demo {
                 let probe = runtime.observe_desktop(true);
@@ -237,6 +250,18 @@ fn main() {
                 .snapshot()
                 .map_err(|e| std::io::Error::other(code(e)))?
                 .epoch;
+            if demo {
+                app.state::<background::Service>()
+                    .0
+                    .lock()
+                    .map_err(|_| std::io::Error::other("unavailable"))?
+                    .config = runtime
+                    .restore_fixture_config(&epoch)
+                    .map_err(|e| std::io::Error::other(code(e)))?;
+                if !smoke && !bg_smoke {
+                    guarddesk::check_access();
+                }
+            }
             app.manage(Core(Mutex::new(runtime)));
             if demo {
                 background::start(app.handle().clone(), epoch, bg_smoke);
@@ -269,7 +294,12 @@ fn main() {
             finish_smoke,
             fixture_report,
             save_editor,
-            task_action
+            task_action,
+            fixture_settings,
+            fixture_set_rules,
+            fixture_set_inputs,
+            fixture_guard_reply,
+            fixture_enable_notifications
         ])
         .build(ctx)
         .expect("Pacer desktop initialization failed")

@@ -309,3 +309,37 @@ impl Runtime {
         Ok(())
     }
 }
+
+impl Runtime {
+    pub fn require_fixture(&self, e: &Epoch) -> Result<()> {
+        if self.authorize(e)? != "fixture-only" {
+            Err(Error::NotReady)
+        } else {
+            Ok(())
+        }
+    }
+    pub fn restore_fixture_config(&self, e: &Epoch) -> Result<Inputs> {
+        self.require_fixture(e)?;
+        let raw: Option<String> = self
+            .store
+            .db
+            .query_row(
+                "SELECT json FROM fixture_config WHERE account_key='fixture-only'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let config: Inputs = match raw {
+            Some(raw) => serde_json::from_str(&raw).map_err(|_| Error::Storage)?,
+            None => Inputs::default(),
+        };
+        config.validate()?;
+        Ok(config)
+    }
+    pub fn save_fixture_config(&self, e: &Epoch, c: &Inputs) -> Result<()> {
+        self.require_fixture(e)?;
+        c.validate()?;
+        self.store.db.execute("INSERT INTO fixture_config VALUES('fixture-only',?) ON CONFLICT(account_key) DO UPDATE SET json=excluded.json",[serde_json::to_string(c).map_err(|_|Error::Invalid)?])?;
+        Ok(())
+    }
+}

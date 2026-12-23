@@ -321,6 +321,7 @@ dependencies = [
  "cc",
  "codex-pacer-core",
  "libc",
+ "serde",
  "serde_json",
  "tauri",
  "tauri-build",

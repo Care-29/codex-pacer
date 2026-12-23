@@ -1,5 +1,5 @@
 import {invoke} from '@tauri-apps/api/core';
-export type Task = {id:string;target:string;version:number};
+export type Task = {id:string;preview:string;target:string;version:number};
 export type Attempt = {task:string;target:string;version:number;id:string};
 export type Snapshot = {mode:'Standby'|'Unbound'|'Syncing'|'Ready';epoch:string;tasks:Task[];unresolved:Attempt[]};
 export const api = {
