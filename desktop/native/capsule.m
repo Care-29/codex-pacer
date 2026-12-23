@@ -4,7 +4,7 @@ typedef struct {int ready,wait,attention,guard;double five,week;long long update
 static NSPanel *panel;
 static NSButton *summary,*plus;
 static NSTextField *detail;
-static BOOL ephemeral,hidden,used,top,sessionActive=YES,testing;
+static BOOL ephemeral,hidden,used,top,sessionActive=YES,screensAwake=YES,testing;
 static int mode=1; // compact / standard / detailed
 static NSString *domain;
 static PacerGauge data;
@@ -34,7 +34,7 @@ static BOOL allowed(void) {
 }
 static void render(void) {
     if(!panel)return;
-    BOOL show=data.ready && !hidden && sessionActive && (top||allowed());
+    BOOL show=data.ready && !hidden && sessionActive && screensAwake && (top||allowed());
     if(!data.ready || !show)[panel orderOut:nil];
     panel.level=NSFloatingWindowLevel; // Foreground filtering is independent of z-order.
     if(!data.ready){summary.title=@"暂不可用";summary.toolTip=nil;detail.stringValue=@"";return;}
@@ -75,6 +75,11 @@ static void save(void){
 -(void)add:(id)sender{(void)sender;navigate(1);}
 -(void)menu:(NSMenuItem*)sender{if(sender.tag==3){hidden=YES;save();render();}else navigate((int)sender.tag);}
 @end
+static void observeWorkspace(NSNotificationCenter *w){
+ for(NSString *name in @[NSWorkspaceDidActivateApplicationNotification,NSWorkspaceSessionDidResignActiveNotification,NSWorkspaceSessionDidBecomeActiveNotification,NSWorkspaceScreensDidSleepNotification,NSWorkspaceScreensDidWakeNotification]){
+  [w addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){if([n.name isEqual:NSWorkspaceSessionDidResignActiveNotification])sessionActive=NO;if([n.name isEqual:NSWorkspaceSessionDidBecomeActiveNotification])sessionActive=YES;if([n.name isEqual:NSWorkspaceScreensDidSleepNotification])screensAwake=NO;if([n.name isEqual:NSWorkspaceScreensDidWakeNotification])screensAwake=YES;render();}];
+ }
+}
 void PacerStartCapsule(int fixture,int persist,int test,void (*action)(int)){
  NSCAssert(NSThread.isMainThread,@"main thread");ephemeral=!persist;testing=test;domain=fixture?@"FixtureCapsule":@"QuotaCapsule";navigate=action;
  NSDictionary *p=persist?[NSUserDefaults.standardUserDefaults dictionaryForKey:domain]:nil;
@@ -89,10 +94,7 @@ void PacerStartCapsule(int fixture,int persist,int test,void (*action)(int)){
  plus=[NSButton buttonWithTitle:@"＋" target:a action:@selector(add:)];plus.bordered=NO;plus.accessibilityLabel=@"新建任务";[v addSubview:plus];detail=[NSTextField labelWithString:@""];detail.font=[NSFont systemFontOfSize:11];detail.textColor=NSColor.secondaryLabelColor;[v addSubview:detail];
  PacerKnob *knob=[[PacerKnob alloc] initWithFrame:NSMakeRect(0,0,20,40)];knob.toolTip=@"拖动浮窗";[v addSubview:knob];
  NSMenu *menu=[NSMenu new]; int tags[]={2,5,3,4}; int idx=0;for(NSString *title in @[@"浮窗设置",@"安排「继续」…",@"隐藏浮窗",@"退出 Pacer…"]){NSMenuItem *item=[[NSMenuItem alloc] initWithTitle:title action:@selector(menu:) keyEquivalent:@""];item.tag=tags[idx++];item.target=a;[menu addItem:item];}v.menu=menu;summary.menu=menu;plus.menu=menu;
- NSNotificationCenter *w=NSWorkspace.sharedWorkspace.notificationCenter;
- for(NSString *name in @[NSWorkspaceDidActivateApplicationNotification,NSWorkspaceSessionDidResignActiveNotification,NSWorkspaceSessionDidBecomeActiveNotification,NSWorkspaceScreensDidSleepNotification,NSWorkspaceScreensDidWakeNotification]){
-  [w addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){if([n.name isEqual:NSWorkspaceSessionDidResignActiveNotification]||[n.name isEqual:NSWorkspaceScreensDidSleepNotification])sessionActive=NO;if([n.name isEqual:NSWorkspaceSessionDidBecomeActiveNotification]||[n.name isEqual:NSWorkspaceScreensDidWakeNotification])sessionActive=YES;render();}];
- }
+ observeWorkspace(NSWorkspace.sharedWorkspace.notificationCenter);
  [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){(void)n;constrain();render();}];
  render();
 }

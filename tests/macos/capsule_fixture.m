@@ -10,6 +10,12 @@ int main(void){@autoreleasepool{[NSApplication sharedApplication];
  PacerCapsuleSet(2|4);assert([summary.title containsString:@"86%"]&&[summary.title containsString:@"100%"]&&!detail.hidden);
  [plus performClick:nil];assert(opened==1);[summary performClick:nil];assert(opened==0);
  PacerCapsuleSet(0);assert(plus.hidden&&detail.hidden);data.five=-1;render();assert([summary.title containsString:@"未知"]);
+ // Isolated delivery; do not post a real workspace or lock event.
+ NSNotificationCenter *fixture=[NSNotificationCenter new];observeWorkspace(fixture);
+ [fixture postNotificationName:NSWorkspaceSessionDidResignActiveNotification object:nil];
+ [fixture postNotificationName:NSWorkspaceScreensDidWakeNotification object:nil];assert(!sessionActive&&screensAwake);
+ [fixture postNotificationName:NSWorkspaceSessionDidBecomeActiveNotification object:nil];assert(sessionActive);
+ if(NSScreen.mainScreen){[panel setFrameOrigin:NSMakePoint(-100000,-100000)];constrain();assert(NSContainsRect((panel.screen?:NSScreen.mainScreen).visibleFrame,panel.frame));}
  data.ready=0;render();assert([summary.title isEqual:@"暂不可用"]&&!summary.toolTip&&!panel.visible);
  NSLog(@"AppKit capsule OK: three modes, percentage convention, attention, navigation, hidden unbound and privacy.");
 }return 0;}

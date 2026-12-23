@@ -46,9 +46,12 @@ void PacerInstallQuit(int (*allow)(void)) {
     static PacerQuitDelegate *guard;
     if (!guard) { guard=[PacerQuitDelegate new];guard.allow=allow; guard.previous=NSApp.delegate; NSApp.delegate=guard; }
 }
-int PacerConfirmQuit(void) {
+NSAlert *PacerQuitAlert(void) {
     NSAlert *a = [NSAlert new]; a.messageText = @"退出 Codex Pacer？";
-    a.informativeText = @"尚有未完成任务。退出将暂停调度，不会撤回已提交的消息。已保存的任务将在下次打开时重新核对。";
+    a.informativeText = @"尚有未完成任务。退出将暂停调度，不会撤回已提交的消息。持久模式下，已保存的任务将在下次打开时重新核对；临时演示数据不保留。";
     [a addButtonWithTitle:@"继续运行"]; [a addButtonWithTitle:@"退出"];
-    return [a runModal] == NSAlertSecondButtonReturn;
+    return a;
+}
+int PacerConfirmQuit(void) {
+    return [PacerQuitAlert() runModal] == NSAlertSecondButtonReturn;
 }

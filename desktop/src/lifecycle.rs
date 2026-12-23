@@ -10,6 +10,18 @@ extern "C" {
 }
 extern "C" fn changed(possible_desktop: i32) {
     if let Some(app) = APP.get() {
+        // Retire the old worker under its own lock before clearing the last
+        // rendered data/assertion. No old tick can re-publish after the clear.
+        if let Some(service) = app.try_state::<crate::background::Service>() {
+            if let Ok(mut h) = service.0.lock() {
+                *h = crate::background::Host::default();
+            }
+        }
+        if let Some(core) = app.try_state::<Core>() {
+            if let Ok(mut r) = core.0.lock() {
+                r.observe_desktop(possible_desktop != 0);
+            }
+        }
         if let Some(power) = app.try_state::<crate::power::Power>() {
             if let Ok(mut p) = power.0.lock() {
                 p.update(false);
@@ -17,11 +29,6 @@ extern "C" fn changed(possible_desktop: i32) {
         }
         crate::capsule::clear();
         crate::power::signal().poke();
-        if let Some(core) = app.try_state::<Core>() {
-            if let Ok(mut r) = core.0.lock() {
-                r.observe_desktop(possible_desktop != 0);
-            }
-        }
         // No runtime or user data in the event; UI requests a fresh snapshot.
         let _ = app.emit("pacer-presence-changed", ());
     }

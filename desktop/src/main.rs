@@ -35,7 +35,7 @@ fn finish_smoke(
     }
     if ok {
         println!(
-            "pacer ui smoke: React editor + rules + native IPC + guard denial/countdown/resume OK"
+            "pacer ui smoke: editor, native quota capsule, idle release, guard and per-task quota recovery OK"
         );
         app.exit(0);
     } else {

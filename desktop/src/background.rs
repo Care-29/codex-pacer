@@ -118,8 +118,14 @@ pub fn start(app: tauri::AppHandle, epoch: Epoch, bg_smoke: bool) {
             }
             crate::power::signal().wait(ticket);
         }
-        if let Ok(mut p) = app.state::<crate::power::Power>().0.lock() {
-            p.update(false);
+        // A newer binding owns its own assertion. The retiring worker must
+        // never release resources a replacement worker has already acquired.
+        if let Ok(h) = app.state::<Service>().0.lock() {
+            if h.epoch.is_none() || h.epoch.as_ref() == Some(&epoch) {
+                if let Ok(mut p) = app.state::<crate::power::Power>().0.lock() {
+                    p.update(false);
+                }
+            }
         }
     });
 }
