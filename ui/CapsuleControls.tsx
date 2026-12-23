@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 export function CapsuleControls() {
   const [v, set] = useState<number | null>(null),
@@ -11,7 +12,11 @@ export function CapsuleControls() {
     void pull();
     const on = () => void pull();
     window.addEventListener('focus', on);
-    return () => window.removeEventListener('focus', on);
+    const subscription = listen('pacer-capsule-changed', on);
+    return () => {
+      window.removeEventListener('focus', on);
+      void subscription.then((off) => off());
+    };
   }, []);
   const change = (n: number) => {
     invoke('set_capsule_prefs', { value: n })
@@ -22,7 +27,8 @@ export function CapsuleControls() {
     <details id="capsule-settings">
       <summary>额度浮窗</summary>
       <p>
-        默认跟随 Codex 顶部。拖动左侧圆点到任一边缘自动吸附，拖到窗口中间可自由放置。位置和收起状态会保留。
+        默认跟随 Codex
+        顶部。拖动额度文字或左侧圆点到任一边缘自动吸附，拖到窗口中间可自由放置。位置和收起状态会保留。
       </p>
       {v !== null && (
         <>

@@ -10,6 +10,13 @@ int main(void){@autoreleasepool{[NSApplication sharedApplication];
  PacerCapsuleSet(2|4);assert([summary.title containsString:@"86%"]&&[summary.title containsString:@"100%"]&&!detail.hidden);
  [plus performClick:nil];assert(opened==1);[summary performClick:nil];assert(opened==0);
  PacerCapsuleSet(0);assert(plus.hidden&&detail.hidden);data.five=-1;render();assert([summary.title containsString:@"未知"]);
+ NSDictionary *(^row)(CGFloat,CGFloat)=^NSDictionary *(CGFloat w,CGFloat h) {
+   return @{(id)kCGWindowOwnerPID:@42,(id)kCGWindowLayer:@0,
+            (id)kCGWindowBounds:CFBridgingRelease(CGRectCreateDictionaryRepresentation(CGRectMake(0,0,w,h)))};
+ };
+ assert(NSIsEmptyRect(workspaceFrame(@[row(332,232)],42)));
+ assert(NSWidth(workspaceFrame(@[row(332,232),row(900,600),row(1100,800)],42))==900);
+ assert(NSIsEmptyRect(workspaceFrame(@[row(900,600)],43)));
  NSRect host=NSMakeRect(100,200,900,600);
  for(NSInteger side=1;side<=4;side++){
   NSRect box=docked(host,NSMakeSize(400,40),(PacerAnchor){side,.35});

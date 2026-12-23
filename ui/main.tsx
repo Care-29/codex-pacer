@@ -16,22 +16,6 @@ import './style.css';
 const modes = { Standby: '待机', Unbound: '等待确认账号', Syncing: '同步中', Ready: '就绪' };
 function App() {
   useEffect(() => {
-    const action = listen<number>('pacer-panel-action', (e) => {
-      if (e.payload === 2) {
-        const d = document.querySelector<HTMLDetailsElement>('#capsule-settings');
-        if (d) {
-          d.open = true;
-          d.scrollIntoView();
-        }
-      } else if (e.payload === 1 || e.payload === 5) {
-        window.dispatchEvent(new CustomEvent('pacer-new-draft', { detail: e.payload === 5 }));
-      }
-    });
-    return () => {
-      void action.then((off) => off());
-    };
-  }, []);
-  useEffect(() => {
     const subscription = listen('pacer-live-changed', () => refresh((n) => n + 1));
     return () => {
       void subscription.then((off) => off()).catch(() => {});
@@ -73,7 +57,8 @@ function App() {
   const [note, say] = useState(''),
     [busy, work] = useState(false),
     [rev, refresh] = useState(0),
-    once = useRef(false);
+    once = useRef(false),
+    earlyClick = useRef(false);
   const run = async (f: () => Promise<void>) => {
     if (busy) return;
     work(true);
@@ -116,6 +101,11 @@ function App() {
                 guards.read(snap.epoch),
               ])
             : ([[], null, null] as [Plan[], null, null]);
+        // Exercise a real click between native readiness and mounting the editor.
+        if (current?.quota && snap.mode === 'Ready' && !earlyClick.current) {
+          earlyClick.current = true;
+          if (await api.panelCheck()) await api.pressAdd();
+        }
         if (!closed && token === serial) {
           set(snap);
           setView(current);
@@ -182,6 +172,34 @@ function App() {
       }
     })().catch(() => {});
   }, [s, demo]);
+  // Subscribe before draining the native intent so a click during mount cannot
+  // fall between the initial read and listener registration.
+  const canNavigate = s?.mode === 'Ready' && (demo || !!view?.quota);
+  useEffect(() => {
+    if (!canNavigate) return;
+    let closed = false;
+    const drain = async () => {
+      if (closed) return;
+      const action = await api.takePanelAction();
+      if (action === 2) {
+        const settings = document.querySelector<HTMLDetailsElement>('#capsule-settings');
+        if (settings) {
+          settings.open = true;
+          settings.scrollIntoView();
+        }
+      } else if (action === 1 || action === 5) {
+        window.dispatchEvent(new CustomEvent('pacer-new-draft', { detail: action === 5 }));
+      }
+    };
+    const subscription = listen('pacer-panel-action', drain);
+    void subscription.then(drain);
+    window.addEventListener('focus', drain);
+    return () => {
+      closed = true;
+      window.removeEventListener('focus', drain);
+      void subscription.then((off) => off());
+    };
+  }, [canNavigate, s?.epoch]);
   if (!demo && s && view)
     return (
       <LivePanel

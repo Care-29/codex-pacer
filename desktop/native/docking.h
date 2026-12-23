@@ -21,24 +21,45 @@ static PacerAnchor nearestEdge(NSRect host,NSRect f){
     return (PacerAnchor){i+1,unit(fraction)};
 }
 // Read geometry only, never titles, pixels or thread identity.
+static NSRect workspaceFrame(NSArray *rows, pid_t pid) {
+    for(NSDictionary *row in rows){
+        if([row[(id)kCGWindowOwnerPID] intValue]!=pid||[row[(id)kCGWindowLayer] intValue]!=0)continue;
+        CGRect b;
+        if(!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)row[(id)kCGWindowBounds],&b))continue;
+        // Codex also owns layer-zero notification windows (332 x 232).
+        // A transient window must not displace the frontmost workspace.
+        if (b.size.width < 416 || b.size.height < 260) continue;
+        return NSMakeRect(b.origin.x,NSMaxY(NSScreen.screens.firstObject.frame)-CGRectGetMaxY(b),b.size.width,b.size.height);
+    }
+    return NSZeroRect;
+}
 static NSRect codexFrame(void){
     NSArray *apps=[NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.openai.codex"];
     if(apps.count!=1)return NSZeroRect;
     NSRunningApplication *app=apps.firstObject;
     if(app.terminated||app.hidden)return NSZeroRect;
     NSArray *rows=CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly|kCGWindowListExcludeDesktopElements,kCGNullWindowID));
-    for(NSDictionary *row in rows){
-        if([row[(id)kCGWindowOwnerPID] intValue]!=app.processIdentifier||[row[(id)kCGWindowLayer] intValue]!=0)continue;
-        CGRect b;
-        if(!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)row[(id)kCGWindowBounds],&b)||b.size.width<300||b.size.height<180)continue;
-        return NSMakeRect(b.origin.x,NSMaxY(NSScreen.screens.firstObject.frame)-CGRectGetMaxY(b),b.size.width,b.size.height);
+    return workspaceFrame(rows, app.processIdentifier);
+}
+// Match the display by host area, not by the panel's previous position.
+static NSRect usableHost(NSRect host) {
+    NSRect best = NSZeroRect;
+    CGFloat area = 0;
+    for (NSScreen *screen in NSScreen.screens) {
+        NSRect part = NSIntersectionRect(host, screen.visibleFrame);
+        CGFloat candidate = NSWidth(part) * NSHeight(part);
+        if (candidate > area) {
+            area = candidate;
+            best = part;
+        }
     }
-    return NSZeroRect;
+    return best;
 }
 static void reposition(void){
     if(dragging)return;
-    if(anchor.edge&&!NSIsEmptyRect(targetFrame)){
-        NSRect rect=docked(targetFrame,panel.frame.size,anchor);
+    NSRect host=usableHost(targetFrame);
+    if(anchor.edge&&!NSIsEmptyRect(host)){
+        NSRect rect=docked(host,panel.frame.size,anchor);
         if(!NSEqualRects(rect,panel.frame))[panel setFrame:rect display:NO];
     }
     constrain();

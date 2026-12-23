@@ -4,6 +4,9 @@ export type Attempt = {task:string;target:string;version:number;id:string};
 export type Snapshot = {mode:'Standby'|'Unbound'|'Syncing'|'Ready';epoch:string;tasks:Task[];unresolved:Attempt[]};
 export const powerApi={read:()=>invoke<{enabled:boolean;held:boolean;unavailable:boolean}>('idle_status'),set:(enabled:boolean)=>invoke<void>('set_idle',{enabled})};
 export const api = {
+  takePanelAction: () => invoke<0|1|2|5>('take_panel_action'),
+  panelCheck: () => invoke<boolean>('panel_check'),
+  pressAdd: () => invoke<void>('panel_press_add'),
   snapshot:()=>invoke<Snapshot>('get_snapshot'),
   body:(epoch:string,id:string)=>invoke<string>('get_body',{epoch,id}),
   create:(epoch:string,id:string,target:string,body:string)=>invoke<void>('create_task',{epoch,id,target,body}),

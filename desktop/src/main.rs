@@ -31,10 +31,26 @@ fn panel_check(state: State<PanelCheck>) -> bool {
     state.0
 }
 #[tauri::command]
-fn finish_panel_check(app: tauri::AppHandle, state: State<PanelCheck>, ok: bool) {
+fn finish_panel_check(
+    app: tauri::AppHandle,
+    state: State<PanelCheck>,
+    ok: bool,
+    stage: Option<String>,
+) {
+    if state.0 && !ok {
+        eprintln!(
+            "Failed at {}",
+            match stage.as_deref() {
+                Some("early_add") => "add before mount",
+                Some("panel_is_front") => "bring to front",
+                Some("panel_check_minimized") => "minimize",
+                _ => "editor",
+            }
+        )
+    }
     if state.0 {
         println!(
-            "Ordinary panel: quota, editor, target selection, queue confirmation and return = {ok}"
+            "Ordinary panel: native add before mount, hidden, minimized, focus, target, review and draft recovery = {ok}"
         );
         app.exit(if ok { 0 } else { 2 })
     }
@@ -373,7 +389,7 @@ fn main() {
             capsule::start(
                 app.handle().clone(),
                 demo,
-                !demo || persistent,
+                (!demo || persistent) && !panel_check_mode && !usage_check,
                 smoke || bg_smoke || panel_check_mode || usage_check,
             );
             if demo {
@@ -397,6 +413,11 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            capsule::take_panel_action,
+            capsule::panel_check_minimized,
+            capsule::panel_check_minimize,
+            capsule::panel_press_add,
+            capsule::panel_is_front,
             panel_check,
             finish_panel_check,
             live::live_save,
@@ -462,8 +483,7 @@ fn main() {
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = event {
                 if let Some(w) = app.get_webview_window("main") {
-                    let _ = w.show();
-                    let _ = w.set_focus();
+                    capsule::present(&w);
                 }
             }
         });

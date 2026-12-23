@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef, type ReactNode } from 'react';
+import { useLayoutEffect, useEffect, useState, useRef, type ReactNode } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { api, plansApi, type Plan, type Snapshot, type Task, type UsageSample } from './ipc';
 import type { Rule } from './guards';
@@ -148,12 +148,19 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
     [action, A] = useState<{ t: Task; ack?: string } | null>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const ready = s.mode === 'Ready' && !!v.quota;
+  const [focusRequest, focusEditor] = useState(0);
+  useLayoutEffect(() => {
+    if (!focusRequest) return;
+    textarea.current?.focus();
+    textarea.current?.scrollIntoView({ block: 'nearest' });
+  }, [focusRequest]);
   const open = (quick = false) => {
     if (!ready) return;
     D((prev) => prev ?? { ...blank(), body: quick ? '继续' : '' });
     N('');
     A(null);
-    requestAnimationFrame(() => textarea.current?.focus());
+    R(null);
+    focusEditor((n) => n + 1);
   };
   useEffect(() => {
     const listener = (e: Event) => open((e as CustomEvent<boolean>).detail);
@@ -222,8 +229,11 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
         const { checkPanel } = await import('./panelCheck');
         await checkPanel();
         await invoke('finish_panel_check', { ok: true });
-      } catch {
-        await invoke('finish_panel_check', { ok: false });
+      } catch (error) {
+        await invoke('finish_panel_check', {
+          ok: false,
+          stage: error instanceof Error ? error.message : 'exception',
+        });
       }
     });
   }, [ready]);
@@ -545,10 +555,10 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
         <footer>
           {q && <small>额度更新于 {time(q.at)} · 仅保护 Pacer 新发送的消息</small>}
           {ready && <Limits key={v.revision} v={v} epoch={s.epoch} done={reload} />}
-          <CapsuleControls />
           <div className="power">{power}</div>
         </footer>
       )}
+      <CapsuleControls />
     </main>
   );
 }
