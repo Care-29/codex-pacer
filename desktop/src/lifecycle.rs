@@ -15,6 +15,7 @@ extern "C" fn changed(possible_desktop: i32) {
                 p.update(false);
             }
         }
+        crate::capsule::clear();
         crate::power::signal().poke();
         if let Some(core) = app.try_state::<Core>() {
             if let Ok(mut r) = core.0.lock() {

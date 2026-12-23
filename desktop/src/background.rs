@@ -87,6 +87,11 @@ pub fn start(app: tauri::AppHandle, epoch: Epoch, bg_smoke: bool) {
                                         .any(|x| crate::power::automatic(&x.state)),
                             );
                         }
+                        if let Ok(plans) = r.plans(&epoch) {
+                            crate::capsule::report(&h, &report, &plans);
+                        } else {
+                            crate::capsule::clear();
+                        }
                         h.error = false;
                         h.latest = Some(report);
                         if done {
@@ -99,6 +104,7 @@ pub fn start(app: tauri::AppHandle, epoch: Epoch, bg_smoke: bool) {
                         if let Ok(mut p) = app.state::<crate::power::Power>().0.lock() {
                             p.update(false);
                         }
+                        crate::capsule::clear();
                         h.latest = None;
                         h.error = true
                     }

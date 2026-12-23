@@ -7,11 +7,13 @@ fn main() {
         cc::Build::new()
             .file("native/lifecycle.m")
             .file("native/power.m")
+            .file("native/capsule.m")
             .file("native/notifications.m")
             .flag("-fobjc-arc")
             .flag("-fblocks")
             .compile("pacer_present");
         println!("cargo:rerun-if-changed=native/power.m");
+        println!("cargo:rerun-if-changed=native/capsule.m");
         println!("cargo:rustc-link-lib=framework=IOKit");
         println!("cargo:rustc-link-lib=framework=AppKit");
     }

@@ -3,7 +3,9 @@ use std::sync::Mutex;
 use tauri::{Manager, State};
 
 mod background;
+mod capsule;
 mod power;
+use capsule::{capsule_prefs, capsule_smoke, set_capsule_prefs};
 use power::{idle_status, set_idle};
 mod guarddesk;
 mod saved_lock;
@@ -271,6 +273,12 @@ fn main() {
             }
             app.manage(Core(Mutex::new(runtime)));
             power::observe(app.handle().clone());
+            capsule::start(
+                app.handle().clone(),
+                demo,
+                !demo || persistent,
+                smoke || bg_smoke,
+            );
             if demo {
                 background::start(app.handle().clone(), epoch, bg_smoke);
             }
@@ -308,6 +316,9 @@ fn main() {
             fixture_set_inputs,
             fixture_guard_reply,
             fixture_enable_notifications,
+            capsule_prefs,
+            set_capsule_prefs,
+            capsule_smoke,
             idle_status,
             set_idle
         ])

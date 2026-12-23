@@ -1,3 +1,4 @@
+import {invoke} from '@tauri-apps/api/core';
 import {fixture} from './fixture';
 import {guards,type Rule} from './guards';
 import {api,plansApi,powerApi} from './ipc';
@@ -7,6 +8,7 @@ export async function smoke(ep:string){
  if(!document.querySelector('textarea')||!document.querySelector('[aria-label="额度保护"]'))throw Error('editor or guard UI missing');
  // Exercise React event handlers in the real embedded WKWebView before the IPC stress path.
  const button=(s:string)=>Array.from(document.querySelectorAll('button')).find(b=>b.textContent===s);
+ for(const mode of [0,2,1]){await invoke('set_capsule_prefs',{value:mode});if(await invoke('capsule_prefs')!==mode)throw Error('capsule mode');}await until(()=>invoke<boolean>('capsule_smoke'));
  const openSummary=Array.from(document.querySelectorAll('summary')).find(el=>el.textContent?.startsWith('保护规则'));if(!openSummary)throw Error();openSummary.click();
  button('编辑规则')?.click();await until(async()=>!!button('新增规则'));button('新增规则')!.click();await until(async()=>!!button('移除规则'));button('保存全部规则')!.click();await until(async()=>(await guards.read(ep)).rules.length===1);
  const area=document.querySelector('textarea')!,selector=Array.from(document.querySelectorAll('select')).find(el=>Array.from(el.options).some(opt=>opt.value==='draft'));if(!selector)throw Error();

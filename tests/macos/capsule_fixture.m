@@ -1,0 +1,15 @@
+#import <AppKit/AppKit.h>
+#import <assert.h>
+// Unit fixture compiles the actual AppKit window and invokes its own controls.
+#import "../../desktop/native/capsule.m"
+static int opened=-1;static void action(int n){opened=n;}
+int main(void){@autoreleasepool{[NSApplication sharedApplication];
+ PacerStartCapsule(1,0,1,action);assert(!panel.visible);assert([summary.title isEqual:@"暂不可用"]);
+ data=(PacerGauge){1,3,1,1,14,0,10,20,30,40};render();
+ assert([summary.title containsString:@"14%"] && [summary.title containsString:@"0%"] && [summary.title containsString:@"需核对"]);assert(!panel.visible);
+ PacerCapsuleSet(2|4);assert([summary.title containsString:@"86%"]&&[summary.title containsString:@"100%"]&&!detail.hidden);
+ [plus performClick:nil];assert(opened==1);[summary performClick:nil];assert(opened==0);
+ PacerCapsuleSet(0);assert(plus.hidden&&detail.hidden);data.five=-1;render();assert([summary.title containsString:@"未知"]);
+ data.ready=0;render();assert([summary.title isEqual:@"暂不可用"]&&!summary.toolTip&&!panel.visible);
+ NSLog(@"AppKit capsule OK: three modes, percentage convention, attention, navigation, hidden unbound and privacy.");
+}return 0;}

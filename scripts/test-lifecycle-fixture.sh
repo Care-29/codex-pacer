@@ -9,3 +9,5 @@ clang -fobjc-arc -fblocks -Wall -Werror -framework AppKit \
 "$tmp/check"
 clang -fobjc-arc -fblocks -Wall -Werror -framework AppKit -framework IOKit desktop/native/power.m tests/macos/power_fixture.m -o "$tmp/check"
 "$tmp/check"
+clang -fobjc-arc -fblocks -Wall -Werror -framework AppKit -framework QuartzCore tests/macos/capsule_fixture.m -o "$tmp/check"
+"$tmp/check"

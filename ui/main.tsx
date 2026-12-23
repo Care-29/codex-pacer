@@ -3,6 +3,7 @@ import {createRoot} from 'react-dom/client';
 import {listen} from '@tauri-apps/api/event';
 import {api,powerApi,plansApi,smokeApi,type Snapshot,type Plan} from './ipc';
 import {fixture,type Report} from './fixture';
+import {CapsuleControls} from './CapsuleControls';
 import {Tasks} from './Tasks';
 import {GuardDesk} from './GuardDesk';
 import {guards,type Settings} from './guards';
@@ -10,6 +11,7 @@ import {smoke} from './smoke';
 import './style.css';
 const modes={Standby:'待机',Unbound:'等待确认账号',Syncing:'同步中',Ready:'就绪'};
 function App(){
+ useEffect(()=>{const action=listen<number>("pacer-panel-action",e=>{if(e.payload===2){const d=document.querySelector<HTMLDetailsElement>("#capsule-settings");if(d){d.open=true;d.scrollIntoView();}}else if(e.payload===1||e.payload===5){window.dispatchEvent(new CustomEvent("pacer-new-draft",{detail:e.payload===5}));}});return()=>{void action.then(off=>off())}},[]);
  const [idle,setIdle]=useState<Awaited<ReturnType<typeof powerApi.read>>|null>(null);
  const [s,set]=useState<Snapshot|null>(null),[ps,plans]=useState<Plan[]>([]),[rep,report]=useState<Report|null>(null),[demo,mode]=useState(false);
  const [receipt,setReceipt]=useState('');const seen=useRef(''),receiptTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
@@ -25,6 +27,7 @@ function App(){
   await smoke(s.epoch);await smokeApi.finish(true)
  }catch{await smokeApi.finish(false)}})().catch(()=>{})},[s,demo]);
  return <main><header>CODEX PACER · 本地开发版</header><h1>{s?modes[s.mode]:'读取状态'}</h1><p>{demo?'隔离模拟工作区 · 只在 Pacer 本机处理；不会操作 Codex。':'仅被动观察桌面应用，无法确认真实账号，不会发送消息。'}</p>
+ <CapsuleControls/>
  {idle&&<label><input type="checkbox" checked={idle.enabled} onChange={e=>{const v=e.target.checked;run(()=>powerApi.set(v))}}/>仅在任务可自动推进时防止空闲休眠 · {idle.unavailable?"系统无法防止休眠":idle.held?"生效中":"未持有"}</label>}
  <button onClick={()=>refresh(n=>n+1)}>刷新</button><p role="status">{note} {receipt}</p>
  {demo&&s?.mode==='Ready'&&settings&&<GuardDesk key={'g'+s.epoch} epoch={s.epoch} s={settings} r={rep} run={run}/>}
