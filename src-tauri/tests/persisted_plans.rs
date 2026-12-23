@@ -1,6 +1,23 @@
+use codex_pacer_core::guard::{Action, Level, Observation, Reading, Response, Rule};
 use codex_pacer_core::plans::Deadline;
 use codex_pacer_core::scheduler::*;
 use codex_pacer_core::{Epoch, Error, Runtime, Store};
+fn quota(now: i64) -> Observation {
+    Observation {
+        minute_of_week: 1,
+        now,
+        five: Some(Reading {
+            cycle: 1,
+            remaining: 90.,
+        }),
+        week: Some(Reading {
+            cycle: 3,
+            remaining: 90.,
+        }),
+        work_or_request: true,
+        countdown_secs: 30,
+    }
+}
 struct Time(i64);
 impl Clock for Time {
     fn now_seconds(&self) -> i64 {
@@ -35,8 +52,14 @@ fn native_scheduler_reserves_only_due_tasks_then_reconciles() {
         r.schedule(&e, id, 1, Deadline::After { seconds: 5 }, false, &Time(10))
             .unwrap();
     }
-    assert!(r.reserve_next(&e, &Time(14), |_| idle()).unwrap().is_none());
-    let a = r.reserve_next(&e, &Time(15), |_| idle()).unwrap().unwrap();
+    assert!(r
+        .reserve_next(&e, &Time(14), quota(14), |_| idle())
+        .unwrap()
+        .is_none());
+    let a = r
+        .reserve_next(&e, &Time(15), quota(15), |_| idle())
+        .unwrap()
+        .unwrap();
     assert_eq!(a.task, "t1");
     assert!(r
         .review(&e, &Time(16), |_| idle())
@@ -48,7 +71,10 @@ fn native_scheduler_reserves_only_due_tasks_then_reconciles() {
         Err(Error::Conflict)
     ));
     r.received(&e, &a).unwrap();
-    let next = r.reserve_next(&e, &Time(16), |_| idle()).unwrap().unwrap();
+    let next = r
+        .reserve_next(&e, &Time(16), quota(16), |_| idle())
+        .unwrap()
+        .unwrap();
     assert_eq!(next.task, "t2");
 }
 #[test]
@@ -123,4 +149,61 @@ fn migration_of_v1_preserves_drafts_and_never_invents_due_dates() {
     let mut r = Runtime::new(Store::open_private(&path).unwrap());
     let e = bind(&mut r, "A");
     assert_eq!(r.plans(&e).unwrap()[0].due, 12);
+}
+#[test]
+fn reserve_obeys_saved_guard_even_if_adapter_says_allow() {
+    let mut r = Runtime::new(Store::memory().unwrap());
+    let e = bind(&mut r, "A");
+    r.create(&e, "one", "R", "fixture").unwrap();
+    r.schedule(&e, "one", 1, Deadline::At { at: 0 }, false, &Time(0))
+        .unwrap();
+    let mut o = quota(121);
+    o.five = None;
+    assert!(r
+        .reserve_next(&e, &Time(121), o, |_| idle())
+        .unwrap()
+        .is_none());
+    let rule = Rule {
+        revision: 3,
+        days: 127,
+        start: 0,
+        end: 0,
+        all_day: true,
+        levels: vec![Level {
+            window: Window::FiveHours,
+            id: 7,
+            threshold: 20.,
+            action: Action::Stop,
+        }],
+    };
+    let v = r.set_guard_rules(&e, 0, vec![rule]).unwrap();
+    o.five = Some(Reading {
+        cycle: 1,
+        remaining: 18.,
+    });
+    assert!(r
+        .reserve_next(&e, &Time(121), o, |_| idle())
+        .unwrap()
+        .is_none());
+    let k = r.guard_check(&e, o, None).unwrap().active[0];
+    r.guard_check(&e, o, Some((v, k, Response::Allow))).unwrap();
+    o.five = Some(Reading {
+        cycle: 1,
+        remaining: 0.,
+    });
+    assert!(r
+        .reserve_next(&e, &Time(121), o, |_| idle())
+        .unwrap()
+        .is_none());
+    o.five = Some(Reading {
+        cycle: 1,
+        remaining: 8.,
+    });
+    assert_eq!(
+        r.reserve_next(&e, &Time(121), o, |_| idle())
+            .unwrap()
+            .unwrap()
+            .task,
+        "one"
+    );
 }

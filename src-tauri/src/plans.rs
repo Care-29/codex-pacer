@@ -162,11 +162,17 @@ impl Runtime {
     /// Single caller serializes the coordinator. The durable claim is still checked
     /// with exact version and target if another connection has edited the plan.
     pub fn reserve_next(
-        &self,
+        &mut self,
         e: &Epoch,
         clock: &impl Clock,
+        quota: crate::guard::Observation,
         observe: impl FnMut(&Plan) -> State,
     ) -> Result<Option<Attempt>> {
+        // Use the confirmed partition's guard decision, not a UI-supplied flag.
+        // Unknown and hard-exhausted readings are also blocking without any rules.
+        if self.guard_check(e, quota, None)?.pause_new {
+            return Ok(None);
+        }
         let candidates = self.review(e, clock, observe)?;
         for (p, d) in candidates {
             if matches!(d, Decision::Eligible(_)) {
