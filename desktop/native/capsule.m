@@ -1,15 +1,118 @@
 #import <AppKit/AppKit.h>
 #import <math.h>
 typedef struct {int ready,wait,attention,guard;double five,week;long long updated,freset,wreset,next;} PacerGauge;
-static NSPanel *panel;
+static NSWindow *panel;
+static NSView *editor;
+static BOOL expanded;
+static NSRect restingFrame;
+static void render(void);
+void PacerCollapse(void);
 static NSButton *summary,*plus;
 static NSTextField *detail;
-static NSView *knob;
-static BOOL ephemeral,hidden,used,top,sessionActive=YES,screensAwake=YES,testing;
-static int mode=1; // compact / standard / detailed
+static NSView *knob, *resizeGrip, *cardView, *mascotView, *editorClip;
+static CALayer *actionDivider;
+static BOOL ephemeral,hidden,used,top,sessionActive=YES,screensAwake=YES,testing,applyingFrame,liveResizing,transitioning,expandedUp;
+static CGFloat customWidth = 0, customEditorHeight = 548, animTargetEditorW = 416, animTargetEditorH = 548;
+static int mode=1, themeId=0; // themes: 0=pixel-monster, 1=paper-bot, 2=sage-cat, 3=retro-duck, 4=terminal-kaomoji, 5=cobalt-ghost
 static NSString *domain;
 static PacerGauge data;
 static void (*navigate)(int);
+static NSColor *hex(uint32_t rgb, CGFloat a) {
+    return [NSColor colorWithSRGBRed:((rgb>>16)&0xff)/255.0 green:((rgb>>8)&0xff)/255.0 blue:(rgb&0xff)/255.0 alpha:a];
+}
+static NSColor *themeBg(void) {
+    switch (themeId) {
+        case 1: return hex(0xFAF8F5, 1.0);
+        case 2: return hex(0xFFFFFF, 1.0);
+        case 3: return hex(0xF3F1EB, 1.0);
+        case 4: return hex(0x121417, 1.0);
+        case 5: return hex(0x0F141F, 1.0);
+        default: return hex(expanded ? 0x181818 : 0x141414, 1.0);
+    }
+}
+static NSColor *themeBorder(void) {
+    switch (themeId) {
+        case 1: return hex(0xE5E1D8, 1.0);
+        case 2: return hex(0xE2E8F0, 1.0);
+        case 3: return hex(0x1C1C1C, 1.0);
+        case 4: return hex(0x262A30, 1.0);
+        case 5: return hex(0x1E293B, 1.0);
+        default: return hex(0x2A2A2A, 1.0);
+    }
+}
+static NSColor *themeInk(void) {
+    switch (themeId) {
+        case 1: return hex(0x18181B, 1.0);
+        case 2: return hex(0x0F172A, 1.0);
+        case 3: return hex(0x1C1C1C, 1.0);
+        case 4: return hex(0xF3F4F6, 1.0);
+        case 5: return hex(0xF8FAFC, 1.0);
+        default: return hex(0xF4F4F5, 1.0);
+    }
+}
+static NSColor *themeMuted(void) {
+    switch (themeId) {
+        case 1: return hex(0x71717A, 1.0);
+        case 2: return hex(0x64748B, 1.0);
+        case 3: return hex(0x57534E, 1.0);
+        case 4: return hex(0x8B949E, 1.0);
+        case 5: return hex(0x94A3B8, 1.0);
+        default: return hex(0xA1A1AA, 1.0);
+    }
+}
+static NSColor *themeAccent(void) {
+    switch (themeId) {
+        case 1: return hex(0x1F1F1F, 1.0);
+        case 2: return hex(0x5B7A5E, 1.0);
+        case 3: return hex(0xD99B26, 1.0);
+        case 4: return hex(0x34D399, 1.0);
+        case 5: return hex(0x3B6BFF, 1.0);
+        default: return hex(0xE06C47, 1.0);
+    }
+}
+static void applyWebViewTheme(NSView *root, NSColor *bg) {
+    if (!root) return;
+    if ([NSStringFromClass(root.class) containsString:@"WebView"] || [root respondsToSelector:NSSelectorFromString(@"evaluateJavaScript:completionHandler:")]) {
+        @try { [root setValue:@NO forKey:@"drawsBackground"]; } @catch (NSException *e) {}
+        if ([root respondsToSelector:NSSelectorFromString(@"setUnderPageBackgroundColor:")]) {
+            @try { [root setValue:bg forKey:@"underPageBackgroundColor"]; } @catch (NSException *e) {}
+        }
+    }
+    for (NSView *sub in root.subviews) applyWebViewTheme(sub, bg);
+}
+static NSColor *statusColor(double min, BOOL guard, BOOL attention) {
+    if (attention || min == 0 || (min > 0 && min <= 10)) return hex(themeId == 1 || themeId == 3 ? 0xB91C1C : 0xF87171, 1.0);
+    if (guard || (min > 10 && min <= 20)) {
+        if (themeId == 0) return hex(0xE06C47, 1.0);
+        if (themeId == 3) return hex(0xD99B26, 1.0);
+        return hex(themeId == 1 || themeId == 2 ? 0xB45309 : 0xFBBF24, 1.0);
+    }
+    if (themeId == 0 || themeId == 5) return hex(0x22C55E, 1.0);
+    return themeAccent();
+}
+static NSColor *pctColor(double v) {
+    if (!isfinite(v) || v < 0) return themeMuted();
+    if (v <= 10) return hex(themeId == 1 || themeId == 3 ? 0xB91C1C : 0xF87171, 1.0);
+    if (v <= 20) return themeId == 0 ? hex(0xE06C47, 1.0) : themeId == 3 ? hex(0xB45309, 1.0) : hex(themeId == 1 || themeId == 2 ? 0xB45309 : 0xFBBF24, 1.0);
+    return themeInk();
+}
+static CGFloat themeTopPad(void);
+#import "docking.h"
+static void styleSymbol(NSButton *btn, NSString *symbolName, CGFloat pt, NSFontWeight weight, NSColor *tint) {
+    if (@available(macOS 11.0, *)) {
+        NSImage *img = [NSImage imageWithSystemSymbolName:symbolName accessibilityDescription:btn.accessibilityLabel];
+        if (img) {
+            NSImageSymbolConfiguration *cfg = [NSImageSymbolConfiguration configurationWithPointSize:pt weight:weight];
+            btn.image = [img imageWithSymbolConfiguration:cfg];
+            btn.imagePosition = NSImageOnly;
+            btn.contentTintColor = tint;
+            return;
+        }
+    }
+    btn.image = nil;
+    btn.imagePosition = NSNoImage;
+    btn.contentTintColor = tint;
+}
 static NSString *stamp(long long n) {
     return n>0 ? [NSDateFormatter localizedStringFromDate:[NSDate dateWithTimeIntervalSince1970:n] dateStyle:NSDateFormatterShortStyle timeStyle:NSDateFormatterShortStyle] : @"暂不可用";
 }
@@ -29,7 +132,20 @@ static void constrain(void) {
     f.origin.y=MAX(NSMinY(b),MIN(f.origin.y,NSMaxY(b)-f.size.height));
     if(!NSEqualRects(f,panel.frame))[panel setFrame:f display:NO];
 }
-#import "docking.h"
+static CGFloat themeTopPad(void) {
+    return (themeId == 2 && !expanded) ? 14.0 : 0.0;
+}
+static BOOL shouldExpandUp(NSRect base, NSRect host, NSRect screen) {
+    if (anchor.edge == 3) return YES;
+    if (anchor.edge == 1) return NO;
+    NSRect ref = NSIsEmptyRect(host) ? screen : host;
+    return NSMidY(base) < NSMidY(ref);
+}
+static CGFloat currentBarHeight(void) {
+    BOOL detailed = mode==2 && data.ready;
+    return (detailed ? 64.0 : 40.0) + themeTopPad();
+}
+static void syncExpandedLayout(BOOL resizeEditor);
 static BOOL allowed(void) {
     NSString *f=NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier;
     return NSApp.active || [f isEqualToString:NSBundle.mainBundle.bundleIdentifier] || [f isEqualToString:@"com.openai.codex"];
@@ -37,35 +153,189 @@ static BOOL allowed(void) {
 static void renderCurrent(void) {
     if(!panel)return;
     BOOL show=(fixtureMode||!NSIsEmptyRect(targetFrame)||top) && data.ready && !hidden && sessionActive && screensAwake && (top||allowed());
-    if(!data.ready || !show)[panel orderOut:nil];
+    show = (show || expanded) && sessionActive && screensAwake;
+    if (!show) [panel orderOut:nil];
     panel.level=NSFloatingWindowLevel; // Foreground filtering is independent of z-order.
-    if(!data.ready){summary.title=@"暂不可用";summary.toolTip=nil;detail.stringValue=@"";return;}
+    if(!data.ready){summary.title=@"暂不可用";summary.toolTip=nil;detail.stringValue=@"";if(!expanded)return;}
     double min=MIN(data.five,data.week);
-    NSString *text=[NSString stringWithFormat:@"5h %@   ·   周 %@   %@",percent(data.five),percent(data.week),used?@"已用":@"剩余"];
-    if(mode>0)text=[text stringByAppendingFormat:@"   │   待发 %d",data.wait];
+    NSString *fiveStr = percent(data.five);
+    NSString *weekStr = percent(data.week);
+    NSString *modeWord = used ? @"已用" : @"剩余";
     NSString *status=[NSString stringWithFormat:@"%@%@%@",level(min),data.guard?@" · 已保护":@"",data.attention?@" · 需核对":@""];
-    text=[text stringByAppendingFormat:@"   %@",status];
-    summary.title=text;summary.accessibilityLabel=text;
+    NSMutableString *text=[NSMutableString stringWithFormat:@"5h %@  ·  周 %@  %@",fiveStr,weekStr,modeWord];
+    if(mode>0)[text appendFormat:@"  │  待发 %d",data.wait];
+    [text appendFormat:@"  %@",status];
+
+    NSMutableAttributedString *attr = [[NSMutableAttributedString alloc] initWithString:text attributes:@{
+        NSFontAttributeName: [NSFont monospacedDigitSystemFontOfSize:12.5 weight:NSFontWeightMedium],
+        NSForegroundColorAttributeName: themeMuted(),
+    }];
+    NSRange fiveRange = [text rangeOfString:fiveStr options:0 range:NSMakeRange(3, text.length - 3)];
+    if (fiveRange.location != NSNotFound) {
+        [attr addAttributes:@{
+            NSFontAttributeName: [NSFont monospacedDigitSystemFontOfSize:13.0 weight:NSFontWeightSemibold],
+            NSForegroundColorAttributeName: pctColor(data.five),
+        } range:fiveRange];
+    }
+    NSUInteger weekSearchStart = fiveRange.location != NSNotFound ? NSMaxRange(fiveRange) : 0;
+    NSRange weekRange = [text rangeOfString:weekStr options:0 range:NSMakeRange(weekSearchStart, text.length - weekSearchStart)];
+    if (weekRange.location != NSNotFound) {
+        [attr addAttributes:@{
+            NSFontAttributeName: [NSFont monospacedDigitSystemFontOfSize:13.0 weight:NSFontWeightSemibold],
+            NSForegroundColorAttributeName: pctColor(data.week),
+        } range:weekRange];
+    }
+    if (mode > 0) {
+        NSString *waitNum = [NSString stringWithFormat:@"%d", data.wait];
+        NSRange waitPrefix = [text rangeOfString:@"待发 "];
+        if (waitPrefix.location != NSNotFound) {
+            NSRange numRange = NSMakeRange(NSMaxRange(waitPrefix), waitNum.length);
+            if (NSMaxRange(numRange) <= text.length) {
+                [attr addAttributes:@{
+                    NSFontAttributeName: [NSFont monospacedDigitSystemFontOfSize:12.5 weight:NSFontWeightSemibold],
+                    NSForegroundColorAttributeName: data.wait > 0 ? themeInk() : themeMuted(),
+                } range:numRange];
+            }
+        }
+    }
+    NSRange statusRange = [text rangeOfString:status options:NSBackwardsSearch];
+    if (statusRange.location != NSNotFound) {
+        [attr addAttributes:@{
+            NSFontAttributeName: [NSFont systemFontOfSize:11.5 weight:NSFontWeightSemibold],
+            NSForegroundColorAttributeName: statusColor(min, data.guard != 0, data.attention != 0),
+        } range:statusRange];
+    }
+
+    summary.title=text;
+    summary.attributedTitle=attr;
+    summary.accessibilityLabel=text;
     NSString *tip=[NSString stringWithFormat:@"5h 重置 %@；周重置 %@。下一项 %@。%@。最后更新 %@。",stamp(data.freset),stamp(data.wreset),data.next?stamp(data.next):@"无",status,stamp(data.updated)];
     summary.toolTip=tip;summary.accessibilityHelp=tip;panel.title=@"Codex Pacer · 额度";
-    summary.contentTintColor=min>=0&&min<=20?NSColor.systemOrangeColor:NSColor.labelColor;
-    BOOL detailed=mode==2&&!folded; detail.hidden=!detailed;plus.hidden=mode==0||folded;
-    summary.hidden=folded;
-    foldButton.title=folded?@"⌄":@"⌃";
-    foldButton.toolTip=folded?@"展开浮窗":@"收起浮窗";
-    foldButton.accessibilityLabel=foldButton.toolTip;
-    followItem.title=anchor.edge?@"解除吸附":@"吸附到 Codex 顶部";
-    foldItem.title=foldButton.toolTip;
-    detail.stringValue=[NSString stringWithFormat:@"预计重置   5h %@     周 %@",eta(data.freset),eta(data.wreset)];
-    NSRect b=panel.frame;CGFloat height=folded?26:detailed?64:40;CGFloat y=NSMaxY(b)-height;
-    NSRect frame=NSMakeRect(b.origin.x,y,folded?52:mode==0?296:416,height);
-    if(!NSEqualRects(panel.frame,frame))[panel setFrame:frame display:NO];
-    knob.frame=NSMakeRect(0,0,20,height);
-    summary.frame=folded?NSZeroRect:NSMakeRect(20,detailed?24:0,frame.size.width-(mode?90:54),40);
-    plus.frame=plus.hidden?NSZeroRect:NSMakeRect(frame.size.width-70,detailed?24:0,36,40);
-    detail.frame=NSMakeRect(31,5,330,17);
-    foldButton.frame=folded?NSMakeRect(20,0,32,26):NSMakeRect(frame.size.width-34,detailed?24:0,34,40);
-    if(show&&!testing){reposition();if(!panel.visible)[panel orderFront:nil];}
+    if (!data.ready) {
+        summary.title = @"Codex Pacer";
+        summary.accessibilityLabel = summary.title;
+        summary.toolTip = summary.accessibilityHelp = nil;
+    }
+    BOOL detailed = mode==2 && data.ready;
+    detail.hidden = !detailed;
+    detail.textColor = themeMuted();
+    detail.alignment = NSTextAlignmentCenter;
+    plus.hidden = (mode==0 && !expanded) || !data.ready;
+    summary.hidden = NO;
+
+    CGFloat topPad = themeTopPad();
+    CGFloat barBodyHeight = detailed ? 64 : 40;
+    CGFloat barHeight = barBodyHeight + topPad;
+    CGFloat restingW = mode==0 && !expanded ? 296 : 416;
+    CGFloat restingH = barHeight;
+    NSRect base = expanded ? restingFrame : panel.frame;
+    NSRect host = usableHost(targetFrame);
+    if (anchor.edge && !NSIsEmptyRect(host) && !dragging && !liveResizing)
+        base = docked(host, NSMakeSize(restingW, restingH), anchor);
+    NSRect screen = (panel.screen ?: NSScreen.mainScreen).visibleFrame;
+    for (NSScreen *candidate in NSScreen.screens) {
+        if (NSPointInRect(NSMakePoint(NSMidX(base),NSMidY(base)),candidate.frame))
+            screen = candidate.visibleFrame;
+    }
+    BOOL upNow = expanded ? expandedUp : shouldExpandUp(base, host, screen);
+    if (expanded) expandedUp = upNow;
+
+    NSString *foldSym = upNow
+        ? (expanded ? @"chevron.down" : @"chevron.up")
+        : (expanded ? @"chevron.up" : @"chevron.down");
+    foldButton.title = expanded ? (upNow ? @"⌄" : @"⌃") : (upNow ? @"⌃" : @"⌄");
+    foldButton.toolTip = expanded ? @"收起面板" : @"展开面板";
+    foldButton.accessibilityLabel = foldButton.toolTip;
+    styleSymbol(plus, @"plus", 13.0, NSFontWeightMedium, themeInk());
+    styleSymbol(foldButton, foldSym, 11.5, NSFontWeightSemibold, themeMuted());
+    followItem.title = anchor.edge ? @"解除吸附" : @"吸附到 Codex 顶部";
+    foldItem.title = foldButton.toolTip;
+    detail.stringValue = [NSString stringWithFormat:@"预计重置   5h %@     周 %@", eta(data.freset), eta(data.wreset)];
+
+    CGFloat editorW = customWidth > 0 ? MAX(360, MIN(NSWidth(screen), customWidth)) : restingW;
+    CGFloat editorH = MAX(340, MIN(NSHeight(screen) - barHeight, customEditorHeight > 0 ? customEditorHeight : 548));
+    CGFloat width = expanded ? editorW : restingW;
+    CGFloat height = expanded ? MIN(NSHeight(screen), barHeight + editorH) : restingH;
+    NSRect frame;
+    if (expanded && upNow) {
+        frame = NSMakeRect(NSMinX(base), NSMinY(base), width, height);
+    } else {
+        CGFloat anchorTop = NSMaxY(base) - ((themeId == 2 && expanded) ? 14.0 : 0.0);
+        frame = NSMakeRect(NSMinX(base), anchorTop - height, width, height);
+    }
+    if (expanded) {
+        frame.origin.y = MAX(NSMinY(screen),MIN(frame.origin.y,NSMaxY(screen)-height));
+        frame.origin.x = MAX(NSMinX(screen),MIN(frame.origin.x,NSMaxX(screen)-width));
+    }
+    CGFloat bw = themeId == 3 ? 1.5 : 1.0;
+    CGFloat radius = expanded
+        ? (themeId == 0 || themeId == 4 ? 10.0 : themeId == 3 ? 8.0 : 12.0)
+        : (detailed ? (themeId == 3 ? 8.0 : 12.0) : (themeId == 0 || themeId == 4 ? 8.0 : themeId == 3 ? 6.0 : 20.0));
+    if (cardView && cardView.layer) {
+        cardView.layer.backgroundColor = themeBg().CGColor;
+        cardView.layer.borderColor = themeBorder().CGColor;
+        cardView.layer.borderWidth = bw;
+        cardView.layer.cornerRadius = radius;
+    }
+    applyWebViewTheme(editor, themeBg());
+    if (!dragging && !liveResizing && !NSEqualRects(panel.frame,frame)) {
+        BOOL transition = (NSHeight(panel.frame) > barHeight + 20) != expanded;
+        BOOL animate = transition && show && panel.visible && !testing &&
+            !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+        CGFloat targetOffset = MAX(0, height - barHeight);
+        if (expanded && transition) {
+            animTargetEditorW = MAX(1.0, width - bw * 2.0);
+            animTargetEditorH = targetOffset;
+            editor.autoresizingMask = NSViewNotSizable;
+            if (editorClip) {
+                CGFloat curW = NSWidth(panel.frame);
+                editorClip.frame = upNow ? NSMakeRect(0, barBodyHeight, curW, 0) : NSMakeRect(0, 0, curW, 0);
+                editorClip.hidden = NO;
+            }
+            editor.frame = NSMakeRect(bw, upNow ? 0 : (bw - animTargetEditorH), animTargetEditorW, MAX(1.0, animTargetEditorH - bw));
+            editor.wantsLayer = YES;
+            editor.layer.cornerRadius = MAX(0.0, radius - bw);
+            editor.layer.maskedCorners = upNow
+                ? (kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner)
+                : (kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner);
+            editor.layer.masksToBounds = YES;
+            editor.hidden = NO;
+        } else if (!expanded && transition) {
+            animTargetEditorW = MAX(1.0, NSWidth(panel.frame) - bw * 2.0);
+            animTargetEditorH = MAX(0, NSHeight(panel.frame) - barHeight);
+            editor.autoresizingMask = NSViewNotSizable;
+        }
+        applyingFrame = YES;
+        transitioning = transition;
+        panel.minSize = NSMakeSize(1, 1);
+        panel.maxSize = NSMakeSize(10000, 10000);
+        [panel setFrame:frame display:YES animate:animate];
+        transitioning = NO;
+        applyingFrame = NO;
+        if (!expanded) {
+            editor.hidden = YES;
+            if (editorClip) editorClip.hidden = YES;
+        }
+    }
+    if (expanded) {
+        panel.minSize = NSMakeSize(360, barHeight + 340);
+        panel.maxSize = NSMakeSize(MIN(960, NSWidth(screen)), NSHeight(screen));
+    } else {
+        panel.minSize = NSMakeSize(width, height);
+        panel.maxSize = NSMakeSize(width, height);
+    }
+    if (!expanded && !dragging) constrain();
+    syncExpandedLayout(expanded);
+    if (mascotView) {
+        mascotView.hidden = !data.ready;
+        [mascotView setNeedsDisplay:YES];
+    }
+    if (resizeGrip) {
+        resizeGrip.hidden = !expanded;
+        [resizeGrip setNeedsDisplay:YES];
+    }
+    [knob setNeedsDisplay:YES];
+    if (show && (!testing || expanded) && !panel.visible && !panel.miniaturized) [panel orderFront:nil];
 }
 static void render(void) {
     if (!fixtureMode && !testing && data.ready && !dragging && (top || allowed()))
@@ -79,7 +349,8 @@ static void trackFrame(NSRect frame) {
     }
 }
 static void save(void){
- if(!ephemeral)[NSUserDefaults.standardUserDefaults setObject:@{@"mode":@(mode),@"used":@(used),@"top":@(top),@"hidden":@(hidden),@"folded":@(folded),@"edge":@(anchor.edge),@"ratio":@(anchor.ratio),@"topLeft":NSStringFromPoint(NSMakePoint(NSMinX(panel.frame), NSMaxY(panel.frame)))} forKey:domain];
+ NSRect bar = expanded ? restingFrame : panel.frame;
+ if(!ephemeral)[NSUserDefaults.standardUserDefaults setObject:@{@"mode":@(mode),@"used":@(used),@"top":@(top),@"hidden":@(hidden),@"edge":@(anchor.edge),@"ratio":@(anchor.ratio),@"topLeft":NSStringFromPoint(NSMakePoint(NSMinX(bar), NSMaxY(bar))),@"customWidth":@(customWidth),@"customHeight":@(customEditorHeight),@"theme":@(themeId)} forKey:domain];
 }
 @interface PacerButton : NSButton @end
 @implementation PacerButton
@@ -109,7 +380,16 @@ static BOOL endDrag(NSEvent *event) {
     dragging = NO;
     if (!moved) return YES;
     constrain();
-    anchor = nearestEdge(usableHost(targetFrame), panel.frame);
+    NSRect dropped = panel.frame;
+    if (expanded) {
+        CGFloat restingH = currentBarHeight();
+        dropped.size = NSMakeSize(restingFrame.size.width, restingH);
+        if (!expandedUp) {
+            dropped.origin.y = NSMaxY(dropped) + (themeId == 2 ? 14.0 : 0.0) - restingH;
+        }
+        restingFrame = dropped;
+    }
+    anchor = nearestEdge(usableHost(targetFrame), dropped);
     render();
     save();
     navigate(9);
@@ -124,56 +404,371 @@ static BOOL endDrag(NSEvent *event) {
 @interface PacerKnob : NSView @end
 @implementation PacerKnob
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+- (BOOL)mouseDownCanMoveWindow { return NO; }
 - (void)mouseDown:(NSEvent *)event { beginDrag(event); }
 - (void)mouseDragged:(NSEvent *)event { moveDrag(event); }
 - (void)mouseUp:(NSEvent *)event { endDrag(event); }
 - (void)resetCursorRects { [self addCursorRect:self.bounds cursor:NSCursor.openHandCursor]; }
 - (void)drawRect:(NSRect)rect {
-    [NSColor.secondaryLabelColor setFill];
+    (void)rect;
+    [[themeMuted() colorWithAlphaComponent:0.55] setFill];
     for (int j = -1; j <= 1; j++)
-        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(8, NSMidY(self.bounds)-1.5+j*5, 3, 3)] fill];
+        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(8, NSMidY(self.bounds)-1.25+j*4.5, 2.5, 2.5)] fill];
 }
 @end
-@interface PacerPanel:NSPanel @end
-@implementation PacerPanel
--(BOOL)canBecomeKeyWindow{return YES;}
+@interface PacerPassthroughLabel : NSTextField @end
+@implementation PacerPassthroughLabel
+- (NSView *)hitTest:(NSPoint)point { (void)point; return nil; }
+@end
+@interface PacerCardView : NSView @end
+@implementation PacerCardView
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { (void)event; return YES; }
+- (BOOL)mouseDownCanMoveWindow { return NO; }
+- (NSView *)hitTest:(NSPoint)point {
+    NSPoint local = [self convertPoint:point fromView:self.superview];
+    if (!NSPointInRect(local, self.bounds)) return nil;
+    CGFloat barH = (mode == 2 && data.ready) ? 64.0 : 40.0;
+    BOOL inBar = (expanded && expandedUp)
+        ? (local.y <= barH)
+        : (local.y >= NSHeight(self.bounds) - barH);
+    return inBar ? self : nil;
+}
+- (void)mouseDown:(NSEvent *)event { beginDrag(event); }
+- (void)mouseDragged:(NSEvent *)event { moveDrag(event); }
+- (void)mouseUp:(NSEvent *)event {
+    if (endDrag(event)) {
+        if (expanded) PacerCollapse();
+        else navigate(0);
+    }
+}
+@end
+@interface PacerMascotView : NSView @end
+@implementation PacerMascotView
+- (NSView *)hitTest:(NSPoint)point { (void)point; return nil; }
+- (void)drawRect:(NSRect)rect {
+    (void)rect;
+    if (themeId == 0) {
+        // 8-bit orange pixel invader (11x8 -> 16.5x12 centered)
+        static const uint16_t rows[8] = {
+            0x0104, // ..#.....#.. -> cols 2,8
+            0x0088, // ...#...#... -> cols 3,7
+            0x01FC, // ..#######..
+            0x036E, // .##.###.##.
+            0x07FF, // ###########
+            0x05FD, // #.#######.#
+            0x0505, // #.#.....#.#
+            0x00D8  // ...##.##...
+        };
+        CGFloat px = 1.4, ox = round(NSMidX(self.bounds) - (11 * px) / 2.0), oy = round(NSMidY(self.bounds) - (8 * px) / 2.0);
+        [hex(0xE06C47, 1.0) setFill];
+        for (int r = 0; r < 8; r++) {
+            for (int c = 0; c < 11; c++) {
+                if ((rows[r] >> (10 - c)) & 1) {
+                    NSRectFill(NSMakeRect(ox + c * px, oy + (7 - r) * px, px, px));
+                }
+            }
+        }
+        [NSColor.whiteColor setFill];
+        NSRectFill(NSMakeRect(ox + 3 * px, oy + 4 * px, px, px));
+        NSRectFill(NSMakeRect(ox + 7 * px, oy + 4 * px, px, px));
+    } else if (themeId == 1) {
+        // Paper bot line-art head
+        CGFloat ox = round(NSMidX(self.bounds) - 9.0), oy = round(NSMidY(self.bounds) - 9.0);
+        NSColor *ink = hex(0x1F1F1F, 1.0);
+        [ink setStroke];
+        [ink setFill];
+        NSBezierPath *ant = [NSBezierPath bezierPath];
+        ant.lineWidth = 1.4;
+        [ant moveToPoint:NSMakePoint(ox + 9, oy + 13.5)];
+        [ant lineToPoint:NSMakePoint(ox + 9, oy + 16.5)];
+        [ant stroke];
+        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(ox + 7.9, oy + 16.2, 2.2, 2.2)] fill];
+        [hex(0xFAF8F5, 1.0) setFill];
+        NSBezierPath *head = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(ox + 2.5, oy + 2.5, 13, 11) xRadius:3.2 yRadius:3.2];
+        head.lineWidth = 1.5;
+        [head fill];
+        [head stroke];
+        [ink setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(ox + 4.5, oy + 4.7, 9, 6.2) xRadius:1.5 yRadius:1.5] fill];
+        [hex(0xFAF8F5, 1.0) setFill];
+        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(ox + 6.5, oy + 7.5, 1.6, 1.6)] fill];
+        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(ox + 9.9, oy + 7.5, 1.6, 1.6)] fill];
+    } else if (themeId == 2) {
+        // Refined peeking black cat silhouette with rounded ears, expressive eyes, and 3-toed paws
+        CGFloat ox = round(NSMidX(self.bounds) - 22.0), oy = 2.5;
+        [hex(0x111111, 1.0) setFill];
+        NSBezierPath *cat = [NSBezierPath bezierPath];
+        [cat moveToPoint:NSMakePoint(ox + 11.0, oy + 7.5)];
+        [cat lineToPoint:NSMakePoint(ox + 11.0, oy + 13.8)];
+        [cat curveToPoint:NSMakePoint(ox + 14.0, oy + 22.3) controlPoint1:NSMakePoint(ox + 10.2, oy + 19.2) controlPoint2:NSMakePoint(ox + 11.2, oy + 23.5)];
+        [cat lineToPoint:NSMakePoint(ox + 17.4, oy + 19.4)];
+        [cat curveToPoint:NSMakePoint(ox + 26.6, oy + 19.4) controlPoint1:NSMakePoint(ox + 20.2, oy + 20.5) controlPoint2:NSMakePoint(ox + 23.8, oy + 20.5)];
+        [cat lineToPoint:NSMakePoint(ox + 30.0, oy + 22.3)];
+        [cat curveToPoint:NSMakePoint(ox + 33.0, oy + 13.8) controlPoint1:NSMakePoint(ox + 32.8, oy + 23.5) controlPoint2:NSMakePoint(ox + 33.8, oy + 19.2)];
+        [cat lineToPoint:NSMakePoint(ox + 33.0, oy + 7.5)];
+        [cat closePath];
+        [cat fill];
+
+        // Expressive white eyes + large dark pupils + crisp catchlights
+        [NSColor.whiteColor setFill];
+        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(ox + 14.5, oy + 9.5, 5.4, 5.4)] fill];
+        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(ox + 24.1, oy + 9.5, 5.4, 5.4)] fill];
+        [hex(0x111111, 1.0) setFill];
+        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(ox + 15.8, oy + 10.2, 3.3, 3.3)] fill];
+        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(ox + 24.9, oy + 10.2, 3.3, 3.3)] fill];
+        [NSColor.whiteColor setFill];
+        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(ox + 16.2, oy + 12.2, 1.2, 1.2)] fill];
+        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(ox + 25.3, oy + 12.2, 1.2, 1.2)] fill];
+
+        // Two cute 3-toed scalloped paws gripping the top border (y = 5..9.5)
+        [hex(0x111111, 1.0) setFill];
+        for (int side = 0; side < 2; side++) {
+            CGFloat px = side == 0 ? ox + 4.8 : ox + 30.4;
+            [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(px, oy + 5.6, 8.8, 3.9) xRadius:3.5 yRadius:2.2] fill];
+            [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(px + 0.3, oy + 4.4, 2.7, 2.5)] fill];
+            [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(px + 3.05, oy + 4.1, 2.7, 2.6)] fill];
+            [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(px + 5.8, oy + 4.4, 2.7, 2.5)] fill];
+        }
+    } else if (themeId == 3) {
+        // 1-Bit retro pixel duck
+        static const uint16_t duck[12] = {
+            0x03C0, 0x0420, 0x0850, 0x081E, 0x0810, 0x0430,
+            0x1808, 0x2008, 0x27C8, 0x2008, 0x1FF0, 0x0440
+        };
+        CGFloat px = 1.25, ox = round(NSMidX(self.bounds) - (14 * px) / 2.0), oy = round(NSMidY(self.bounds) - (12 * px) / 2.0);
+        [hex(0x1C1C1C, 1.0) setFill];
+        for (int r = 0; r < 12; r++) {
+            for (int c = 0; c < 14; c++) {
+                if ((duck[r] >> (13 - c)) & 1) {
+                    NSRectFill(NSMakeRect(ox + c * px, oy + (11 - r) * px, px, px));
+                }
+            }
+        }
+    } else if (themeId == 4) {
+        // Kaomoji badge reacting to usage
+        double minRem = MIN(data.five, data.week);
+        double maxUsed = isfinite(minRem) && minRem >= 0 ? (100.0 - minRem) : 0.0;
+        NSString *face = maxUsed >= 90.0 ? @"(×_×)" : maxUsed >= 70.0 ? @"(•_•)" : @"(•‿•)";
+        NSColor *fg = maxUsed >= 90.0 ? hex(0xF87171, 1.0) : maxUsed >= 70.0 ? hex(0xFBBF24, 1.0) : hex(0x34D399, 1.0);
+        NSColor *bg = maxUsed >= 90.0 ? hex(0x291C1E, 1.0) : maxUsed >= 70.0 ? hex(0x272219, 1.0) : hex(0x1E2421, 1.0);
+        NSColor *bd = maxUsed >= 90.0 ? hex(0x4B282B, 1.0) : maxUsed >= 70.0 ? hex(0x463A21, 1.0) : hex(0x2E3B34, 1.0);
+        NSRect box = NSMakeRect(1, round(NSMidY(self.bounds) - 10), 35, 20);
+        NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:box xRadius:5 yRadius:5];
+        [bg setFill]; [p fill];
+        [bd setStroke]; p.lineWidth = 1.0; [p stroke];
+        NSDictionary *attrs = @{
+            NSFontAttributeName: [NSFont monospacedSystemFontOfSize:9.5 weight:NSFontWeightSemibold],
+            NSForegroundColorAttributeName: fg,
+        };
+        NSSize sz = [face sizeWithAttributes:attrs];
+        [face drawAtPoint:NSMakePoint(round(NSMidX(box) - sz.width / 2.0), round(NSMidY(box) - sz.height / 2.0)) withAttributes:attrs];
+    } else {
+        // Cobalt ghost
+        CGFloat ox = round(NSMidX(self.bounds) - 8.0), oy = round(NSMidY(self.bounds) - 9.0);
+        [hex(0x3B6BFF, 1.0) setFill];
+        NSBezierPath *g = [NSBezierPath bezierPath];
+        [g moveToPoint:NSMakePoint(ox + 1.5, oy + 2.5)];
+        [g lineToPoint:NSMakePoint(ox + 1.5, oy + 10.5)];
+        [g curveToPoint:NSMakePoint(ox + 14.5, oy + 10.5) controlPoint1:NSMakePoint(ox + 1.5, oy + 18.0) controlPoint2:NSMakePoint(ox + 14.5, oy + 18.0)];
+        [g lineToPoint:NSMakePoint(ox + 14.5, oy + 2.5)];
+        [g lineToPoint:NSMakePoint(ox + 11.8, oy + 4.5)];
+        [g lineToPoint:NSMakePoint(ox + 9.5, oy + 2.2)];
+        [g lineToPoint:NSMakePoint(ox + 6.5, oy + 2.2)];
+        [g lineToPoint:NSMakePoint(ox + 4.2, oy + 4.5)];
+        [g closePath];
+        [g fill];
+        [hex(0xF8FAFC, 1.0) setFill];
+        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(ox + 4.7, oy + 9.4, 2.2, 2.2)] fill];
+        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(ox + 9.1, oy + 9.4, 2.2, 2.2)] fill];
+    }
+}
+@end
+static NSPoint resizeMouse;
+static NSRect resizeStartFrame;
+static void syncExpandedLayout(BOOL resizeEditor) {
+    if (!panel) return;
+    BOOL detailed = mode==2 && data.ready;
+    CGFloat topPad = themeTopPad();
+    CGFloat barBodyH = detailed ? 64.0 : 40.0;
+    CGFloat barH = barBodyH + topPad;
+    CGFloat w = NSWidth(panel.frame), h = NSHeight(panel.frame);
+    CGFloat cardH = MAX(0, h - topPad);
+    CGFloat bw = themeId == 3 ? 1.5 : 1.0;
+    CGFloat radius = expanded
+        ? (themeId == 0 || themeId == 4 ? 10.0 : themeId == 3 ? 8.0 : 12.0)
+        : (detailed ? (themeId == 3 ? 8.0 : 12.0) : (themeId == 0 || themeId == 4 ? 8.0 : themeId == 3 ? 6.0 : 20.0));
+    if (cardView) cardView.frame = NSMakeRect(0, 0, w, cardH);
+
+    CGFloat offset = MAX(0, h - barH);
+    CGFloat barBaseY = (expanded && expandedUp) ? 0.0 : offset;
+    CGFloat barTopY = barBaseY + barBodyH;
+    knob.frame = NSMakeRect(0, barBaseY, 18, barBodyH);
+    CGFloat mascotW = themeId == 4 ? 38.0 : themeId == 2 ? 42.0 : 24.0;
+    if (mascotView) {
+        mascotView.frame = (themeId == 2 && !expanded)
+            ? NSMakeRect(16, h - 25.0, 44.0, 25.0)
+            : NSMakeRect(18, barTopY - 32.0, mascotW, 24.0);
+    }
+    CGFloat sumX = (themeId == 2) ? 62.0 : (18.0 + mascotW + 2.0);
+    CGFloat sumW = MAX(80.0, w - sumX - (plus.hidden ? 36.0 : 72.0));
+    summary.frame = NSMakeRect(sumX, barTopY - 40.0, sumW, 40.0);
+    plus.frame = plus.hidden ? NSZeroRect : NSMakeRect(w - 70.0, barTopY - 40.0, 36.0, 40.0);
+    detail.frame = NSMakeRect(sumX, barBaseY + 6.0, sumW, 17.0);
+    foldButton.frame = NSMakeRect(w - 34.0, barTopY - 40.0, 34.0, 40.0);
+    if (actionDivider) {
+        actionDivider.hidden = !data.ready;
+        actionDivider.backgroundColor = [themeBorder() colorWithAlphaComponent:0.85].CGColor;
+        CGFloat divX = plus.hidden ? (w - 35.0) : (w - 71.0);
+        actionDivider.frame = CGRectMake(divX, barTopY - 30.0, 1.0, 20.0);
+    }
+    if (editorClip && (expanded || transitioning)) {
+        CGFloat edW = resizeEditor ? MAX(1.0, w - bw * 2.0) : MAX(1.0, animTargetEditorW);
+        CGFloat edH = resizeEditor ? MAX(1.0, offset - bw) : MAX(1.0, animTargetEditorH - bw);
+        CGFloat edY = expandedUp ? 0.0 : (resizeEditor ? bw : (offset - animTargetEditorH + bw));
+        editorClip.frame = expandedUp ? NSMakeRect(0, barBodyH, w, offset) : NSMakeRect(0, 0, w, offset);
+        editorClip.hidden = NO;
+        editor.frame = NSMakeRect(bw, edY, edW, edH);
+        editor.wantsLayer = YES;
+        editor.layer.cornerRadius = MAX(0.0, radius - bw);
+        editor.layer.maskedCorners = expandedUp
+            ? (kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner)
+            : (kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner);
+        editor.layer.masksToBounds = YES;
+    }
+    if (resizeGrip) resizeGrip.frame = expandedUp ? NSMakeRect(w - 16, h - 16, 16, 16) : NSMakeRect(w - 16, 0, 16, 16);
+}
+@interface PacerResizeGrip : NSView @end
+@implementation PacerResizeGrip
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { (void)event; return YES; }
+- (void)resetCursorRects { [self addCursorRect:self.bounds cursor:NSCursor.crosshairCursor]; }
+- (void)mouseDown:(NSEvent *)event {
+    if (!expanded) return;
+    liveResizing = YES;
+    resizeMouse = [panel convertPointToScreen:event.locationInWindow];
+    resizeStartFrame = panel.frame;
+}
+- (void)mouseDragged:(NSEvent *)event {
+    if (!liveResizing || !expanded) return;
+    NSPoint now = [panel convertPointToScreen:event.locationInWindow];
+    CGFloat dx = now.x - resizeMouse.x, dy = now.y - resizeMouse.y;
+    NSRect screen = (panel.screen ?: NSScreen.mainScreen).visibleFrame;
+    CGFloat barH = currentBarHeight();
+    CGFloat w, h, x, y;
+    if (expandedUp) {
+        CGFloat maxW = MIN(960.0, NSMaxX(screen) - NSMinX(resizeStartFrame));
+        CGFloat maxH = NSMaxY(screen) - NSMinY(resizeStartFrame);
+        w = round(MAX(360.0, MIN(maxW, NSWidth(resizeStartFrame) + dx)));
+        h = round(MAX(barH + 340.0, MIN(maxH, NSHeight(resizeStartFrame) + dy)));
+        x = NSMinX(resizeStartFrame);
+        y = NSMinY(resizeStartFrame);
+    } else {
+        CGFloat maxW = MIN(960.0, NSMaxX(screen) - NSMinX(resizeStartFrame));
+        CGFloat maxH = NSMaxY(resizeStartFrame) - NSMinY(screen);
+        w = round(MAX(360.0, MIN(maxW, NSWidth(resizeStartFrame) + dx)));
+        h = round(MAX(barH + 340.0, MIN(maxH, NSHeight(resizeStartFrame) - dy)));
+        x = NSMinX(resizeStartFrame);
+        y = NSMaxY(resizeStartFrame) - h;
+    }
+    NSRect next = NSMakeRect(x, y, w, h);
+    applyingFrame = YES;
+    [panel setFrame:next display:YES];
+    applyingFrame = NO;
+    customWidth = w;
+    customEditorHeight = h - barH;
+    syncExpandedLayout(YES);
+}
+- (void)mouseUp:(NSEvent *)event {
+    (void)event;
+    if (!liveResizing) return;
+    liveResizing = NO;
+    if (expanded) {
+        customWidth = round(NSWidth(panel.frame));
+        customEditorHeight = round(NSHeight(panel.frame) - currentBarHeight());
+        save();
+    }
+}
+- (void)drawRect:(NSRect)rect {
+    (void)rect;
+    [[NSColor.tertiaryLabelColor colorWithAlphaComponent:0.55] setStroke];
+    NSBezierPath *p = [NSBezierPath bezierPath];
+    p.lineWidth = 1.25;
+    p.lineCapStyle = NSLineCapStyleRound;
+    [p moveToPoint:NSMakePoint(6, 3.5)];
+    [p lineToPoint:NSMakePoint(12.5, 10)];
+    [p moveToPoint:NSMakePoint(10, 3.5)];
+    [p lineToPoint:NSMakePoint(12.5, 6)];
+    [p stroke];
+}
 @end
 @interface PacerCapsuleActions:NSObject @end
 @implementation PacerCapsuleActions
--(void)open:(id)sender{(void)sender;navigate(0);}
+-(void)open:(id)sender{(void)sender;if(expanded){PacerCollapse();return;}navigate(0);}
 -(void)add:(id)sender{(void)sender;navigate(1);}
--(void)fold:(id)sender{(void)sender;folded=!folded;render();save();navigate(9);}
--(void)menu:(NSMenuItem*)sender{if(sender.tag==8){[self fold:sender];}else if(sender.tag==7){anchor=(PacerAnchor){anchor.edge?0:1,.5};render();save();navigate(9);}else if(sender.tag==3){hidden=YES;save();render();navigate(9);}else navigate((int)sender.tag);}
+-(void)fold:(id)sender{(void)sender;if(expanded){PacerCollapse();return;}navigate(0);}
+-(void)menu:(NSMenuItem*)sender{if(sender.tag==8){[self fold:sender];}else if(sender.tag==7){anchor=(PacerAnchor){anchor.edge?0:1,.5};render();save();navigate(9);}else if(sender.tag==3){hidden=YES;save();PacerCollapse();navigate(9);}else navigate((int)sender.tag);}
 @end
 static void observeWorkspace(NSNotificationCenter *w){
  for(NSString *name in @[NSWorkspaceActiveSpaceDidChangeNotification,NSWorkspaceDidActivateApplicationNotification,NSWorkspaceSessionDidResignActiveNotification,NSWorkspaceSessionDidBecomeActiveNotification,NSWorkspaceScreensDidSleepNotification,NSWorkspaceScreensDidWakeNotification]){
   [w addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){if([n.name isEqual:NSWorkspaceSessionDidResignActiveNotification])sessionActive=NO;if([n.name isEqual:NSWorkspaceSessionDidBecomeActiveNotification])sessionActive=YES;if([n.name isEqual:NSWorkspaceScreensDidSleepNotification])screensAwake=NO;if([n.name isEqual:NSWorkspaceScreensDidWakeNotification])screensAwake=YES;render();}];
  }
 }
-void PacerStartCapsule(int fixture,int persist,int test,void (*action)(int)){
+void PacerStartCapsule(void *window,int fixture,int persist,int test,void (*action)(int)){
  NSCAssert(NSThread.isMainThread,@"main thread");fixtureMode=fixture;ephemeral=!persist;testing=test;domain=fixture?@"FixtureCapsule":@"QuotaCapsule";navigate=action;
  NSDictionary *p=persist?[NSUserDefaults.standardUserDefaults dictionaryForKey:domain]:nil;
- if(p){mode=MAX(0,MIN(2,[p[@"mode"] intValue]));used=[p[@"used"] boolValue];top=[p[@"top"] boolValue];hidden=[p[@"hidden"] boolValue];folded=[p[@"folded"] boolValue];
- if(p[@"edge"]){anchor.edge=MAX(0,MIN(4,[p[@"edge"] integerValue]));anchor.ratio=unit([p[@"ratio"] doubleValue]);}}
+ if(p){mode=MAX(0,MIN(2,[p[@"mode"] intValue]));used=[p[@"used"] boolValue];top=[p[@"top"] boolValue];hidden=[p[@"hidden"] boolValue];
+ if(p[@"edge"]){NSInteger e=[p[@"edge"] integerValue];anchor.edge=(e==1||e==3)?e:(e==2||e==4)?1:0;anchor.ratio=unit([p[@"ratio"] doubleValue]);}
+ if(p[@"customWidth"]){customWidth=[p[@"customWidth"] doubleValue];}
+ if(p[@"customHeight"] && [p[@"customHeight"] doubleValue] >= 340){customEditorHeight=[p[@"customHeight"] doubleValue];}
+ if(p[@"theme"]){themeId=MAX(0,MIN(5,[p[@"theme"] intValue]));}}
  NSRect b=NSScreen.mainScreen.visibleFrame;
- NSSize initial = NSMakeSize(folded ? 52 : mode==0 ? 296 : 416, folded ? 26 : mode==2 ? 64 : 40);
- panel=[[PacerPanel alloc] initWithContentRect:NSMakeRect(NSMidX(b)-initial.width/2,NSMaxY(b)-initial.height-12,initial.width,initial.height) styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
- panel.becomesKeyOnlyIfNeeded=YES;panel.collectionBehavior=NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorFullScreenAuxiliary;panel.releasedWhenClosed=NO;panel.hidesOnDeactivate=NO;panel.hasShadow=YES;panel.opaque=NO;panel.backgroundColor=NSColor.clearColor;
+ NSSize initial = NSMakeSize(mode==0 ? 296 : 416, mode==2 ? 64 : 40);
+ NSRect initialFrame = NSMakeRect(NSMidX(b)-initial.width/2,NSMaxY(b)-initial.height-12,initial.width,initial.height);
+ NSCAssert(window, @"missing desktop window");
+    // Reuse Tauri's sole NSWindow. Wry keeps its original parent and WKWebView.
+    panel = (__bridge NSWindow *)window;
+    editor = panel.contentView;
+    editor.hidden = YES;
+    editor.autoresizingMask = NSViewNotSizable;
+    panel.styleMask = NSWindowStyleMaskBorderless | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
+    panel.minSize = NSMakeSize(1,1);
+    panel.contentMinSize = NSMakeSize(1,1);
+    [panel setFrame:initialFrame display:NO];
+ panel.collectionBehavior=NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorFullScreenAuxiliary;panel.releasedWhenClosed=NO;panel.hidesOnDeactivate=NO;panel.hasShadow=YES;panel.opaque=NO;panel.backgroundColor=NSColor.clearColor;
  if(persist && !anchor.edge){
     if(p[@"topLeft"]) [panel setFrameTopLeftPoint:NSPointFromString(p[@"topLeft"])];
     else [panel setFrameUsingName:domain];
  }
  constrain();
- NSVisualEffectView *v=[NSVisualEffectView new];v.material=NSVisualEffectMaterialPopover;v.state=NSVisualEffectStateActive;v.wantsLayer=YES;v.layer.cornerRadius=14;v.layer.masksToBounds=YES;panel.contentView=v;
+ NSView *v=[[NSView alloc] initWithFrame:NSMakeRect(0,0,initial.width,initial.height)];
+ v.wantsLayer=YES;
+ v.layer.masksToBounds=NO;
+ panel.contentView=v;
+ cardView=[[PacerCardView alloc] initWithFrame:v.bounds];
+ cardView.wantsLayer=YES;
+ cardView.layer.masksToBounds=YES;
+ [v addSubview:cardView];
+ editorClip=[[NSView alloc] initWithFrame:NSMakeRect(0,0,416,548)];
+ editorClip.wantsLayer=YES;
+ editorClip.layer.masksToBounds=YES;
+ editorClip.hidden=YES;
+ [v addSubview:editorClip];
+ [editorClip addSubview:editor];
+ editor.frame = NSMakeRect(0,0,416,548);
  static PacerCapsuleActions *a;a=[PacerCapsuleActions new];
- summary=[PacerSummary buttonWithTitle:@"暂不可用" target:a action:@selector(open:)];summary.bordered=NO;summary.font=[NSFont monospacedDigitSystemFontOfSize:13 weight:NSFontWeightMedium];[v addSubview:summary];
- plus=[PacerButton buttonWithTitle:@"＋" target:a action:@selector(add:)];plus.bordered=NO;plus.accessibilityLabel=@"新建任务";[v addSubview:plus];detail=[NSTextField labelWithString:@""];detail.font=[NSFont systemFontOfSize:11];detail.textColor=NSColor.secondaryLabelColor;[v addSubview:detail];
+ summary=[PacerSummary buttonWithTitle:@"暂不可用" target:a action:@selector(open:)];summary.bordered=NO;summary.font=[NSFont monospacedDigitSystemFontOfSize:12.5 weight:NSFontWeightMedium];[v addSubview:summary];
+ mascotView=[[PacerMascotView alloc] initWithFrame:NSMakeRect(18,8,24,24)];[v addSubview:mascotView];
+ plus=[PacerButton buttonWithTitle:@"＋" target:a action:@selector(add:)];plus.bordered=NO;plus.accessibilityLabel=@"新建任务";[v addSubview:plus];detail=[PacerPassthroughLabel labelWithString:@""];detail.font=[NSFont monospacedDigitSystemFontOfSize:11 weight:NSFontWeightRegular];detail.textColor=themeMuted();[v addSubview:detail];
  foldButton=[PacerButton buttonWithTitle:@"⌃" target:a action:@selector(fold:)];foldButton.bordered=NO;foldButton.font=[NSFont systemFontOfSize:17 weight:NSFontWeightSemibold];[v addSubview:foldButton];
- knob=[[PacerKnob alloc] initWithFrame:NSMakeRect(0,0,20,40)];knob.toolTip=@"拖动浮窗";[v addSubview:knob];
- NSMenu *menu=[NSMenu new]; int tags[]={2,5,7,8,3,4}; int idx=0;for(NSString *title in @[@"浮窗设置",@"安排「继续」…",@"解除吸附",@"收起浮窗",@"隐藏浮窗",@"退出 Pacer…"]){NSMenuItem *item=[[NSMenuItem alloc] initWithTitle:title action:@selector(menu:) keyEquivalent:@""];item.tag=tags[idx++];item.target=a;if(item.tag==7)followItem=item;if(item.tag==8)foldItem=item;[menu addItem:item];}v.menu=menu;summary.menu=menu;plus.menu=menu;foldButton.menu=menu;knob.menu=menu;
+ actionDivider = [CALayer layer];
+ [cardView.layer addSublayer:actionDivider];
+ knob=[[PacerKnob alloc] initWithFrame:NSMakeRect(0,0,18,40)];knob.toolTip=@"拖动浮窗";[v addSubview:knob];
+ resizeGrip=[[PacerResizeGrip alloc] initWithFrame:NSMakeRect(400,0,16,16)];resizeGrip.toolTip=@"拖动调整窗口大小";resizeGrip.hidden=YES;[v addSubview:resizeGrip];
+ for(NSView *control in @[knob,mascotView,summary,plus,foldButton,detail])
+     control.autoresizingMask = NSViewMinYMargin;
+ NSMenu *menu=[NSMenu new]; int tags[]={2,5,7,8,3,4}; int idx=0;for(NSString *title in @[@"浮窗设置",@"安排「继续」…",@"解除吸附",@"展开面板",@"隐藏浮窗",@"退出 Pacer…"]){NSMenuItem *item=[[NSMenuItem alloc] initWithTitle:title action:@selector(menu:) keyEquivalent:@""];item.tag=tags[idx++];item.target=a;if(item.tag==7)followItem=item;if(item.tag==8)foldItem=item;[menu addItem:item];}v.menu=menu;cardView.menu=menu;summary.menu=menu;plus.menu=menu;foldButton.menu=menu;knob.menu=menu;
  if(!testing&&!fixtureMode){
     NSTimer *timer=[NSTimer scheduledTimerWithTimeInterval:0.20 repeats:YES block:^(NSTimer *t){
-        if(!data.ready||hidden||dragging||!sessionActive||!screensAwake||(!top&&!allowed())){t.fireDate=[NSDate dateWithTimeIntervalSinceNow:1];return;}
+        if(!data.ready||hidden||dragging||liveResizing||!sessionActive||!screensAwake||(!top&&!allowed())){t.fireDate=[NSDate dateWithTimeIntervalSinceNow:1];return;}
         trackFrame(codexFrame());
     }];
     timer.tolerance=.04;
@@ -181,48 +776,99 @@ void PacerStartCapsule(int fixture,int persist,int test,void (*action)(int)){
  observeWorkspace(NSWorkspace.sharedWorkspace.notificationCenter);
  [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidResignActiveNotification object:NSApp queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){(void)n;if(!testing)navigate(6);}];
  [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){(void)n;constrain();render();}];
+ [NSNotificationCenter.defaultCenter addObserverForName:NSWindowWillStartLiveResizeNotification object:panel queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){(void)n;if(expanded)liveResizing=YES;}];
+ [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidResizeNotification object:panel queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){(void)n;if(transitioning){syncExpandedLayout(NO);}else if(expanded && !applyingFrame){if(liveResizing){customWidth=round(NSWidth(panel.frame));customEditorHeight=round(NSHeight(panel.frame)-currentBarHeight());}syncExpandedLayout(YES);}}];
+ [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidEndLiveResizeNotification object:panel queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){(void)n;if(liveResizing){liveResizing=NO;if(expanded){customWidth=round(NSWidth(panel.frame));customEditorHeight=round(NSHeight(panel.frame)-currentBarHeight());save();}}}];
  render();
 }
 // All Objective-C window/preference accesses run on the main queue.
-void PacerShowGauge(PacerGauge g){dispatch_async(dispatch_get_main_queue(), ^{data=g;render();});}
-int PacerCapsulePrefs(void){if(!NSThread.isMainThread){__block int n;dispatch_sync(dispatch_get_main_queue(),^{n=PacerCapsulePrefs();});return n;}return mode|((int)used<<2)|((int)top<<3)|((int)hidden<<4)|((int)folded<<5)|((int)(!anchor.edge)<<6);}
-void PacerCapsuleSet(int v){if(!NSThread.isMainThread){dispatch_sync(dispatch_get_main_queue(),^{PacerCapsuleSet(v);});return;}mode=v&3;used=(v&4)!=0;top=(v&8)!=0;hidden=(v&16)!=0;folded=(v&32)!=0;
+void PacerShowGauge(PacerGauge g) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        BOOL lost = data.ready && !g.ready;
+        data = g;
+        if (lost) PacerCollapse();
+        else render();
+    });
+}
+int PacerCapsulePrefs(void){if(!NSThread.isMainThread){__block int n;dispatch_sync(dispatch_get_main_queue(),^{n=PacerCapsulePrefs();});return n;}return mode|((int)used<<2)|((int)top<<3)|((int)hidden<<4)|((int)(!anchor.edge)<<6);}
+void PacerCapsuleSet(int v){if(!NSThread.isMainThread){dispatch_sync(dispatch_get_main_queue(),^{PacerCapsuleSet(v);});return;}mode=v&3;used=(v&4)!=0;top=(v&8)!=0;hidden=(v&16)!=0;
  if(v&64)anchor.edge=0;else if(!anchor.edge)anchor=(PacerAnchor){1,.5};render();save();}
+int PacerCapsuleTheme(void){if(!NSThread.isMainThread){__block int n;dispatch_sync(dispatch_get_main_queue(),^{n=PacerCapsuleTheme();});return n;}return themeId;}
+void PacerCapsuleSetTheme(int t){if(!NSThread.isMainThread){dispatch_sync(dispatch_get_main_queue(),^{PacerCapsuleSetTheme(t);});return;}themeId=MAX(0,MIN(5,t));render();save();}
 int PacerGaugeTest(void){if(!NSThread.isMainThread){__block int n;dispatch_sync(dispatch_get_main_queue(),^{n=PacerGaugeTest();});return n;}if(!testing||!data.ready)return 0;return [summary.title containsString:@"5h"]&&[summary.title containsString:@"周"]&&summary.toolTip.length>0;}
 
 // Integration test only. Exercise the actual button and responder chain.
 int PacerCheckClickAdd(void) {
     if(!NSThread.isMainThread || !testing || !data.ready || !plus.enabled)return 0;
-    PacerCapsuleSet(1);
+    if (mode != 1 || hidden) PacerCapsuleSet(1);
     NSView *hit=[panel.contentView hitTest:NSMakePoint(NSMidX(plus.frame),NSMidY(plus.frame))];
     if(hit!=plus) return 0;
     [plus performClick:nil];
     return 1;
 }
 
-// The capsule can be on a different Space or display from a hidden WebView.
-// Present the existing window on this Space, retaining its WebView and draft.
-void PacerPresentMain(void *pointer) {
+// Expanding never creates, orders or focuses a second window.
+void PacerPresentMain(void) {
     NSCAssert(NSThread.isMainThread, @"main thread");
-    NSWindow *window = (__bridge NSWindow *)pointer;
-    if (!(window.styleMask & NSWindowStyleMaskFullScreen) && panel.visible) {
-        window.collectionBehavior = (window.collectionBehavior & ~NSWindowCollectionBehaviorCanJoinAllSpaces)
-            | NSWindowCollectionBehaviorMoveToActiveSpace | NSWindowCollectionBehaviorFullScreenAuxiliary;
-        if (!window.keyWindow || window.screen != panel.screen) {
-            NSRect bounds = panel.screen.visibleFrame;
-            NSRect bar = panel.frame, frame = window.frame;
-            CGFloat x = NSMidX(bar) - frame.size.width / 2;
-            CGFloat y = NSMinY(bar) - frame.size.height - 6;
-            if (y < NSMinY(bounds) && NSMidY(bar) < NSMidY(bounds)) y = NSMaxY(bar) + 6;
-            frame.origin.x = MAX(NSMinX(bounds), MIN(x, NSMaxX(bounds) - frame.size.width));
-            frame.origin.y = MAX(NSMinY(bounds), MIN(y, NSMaxY(bounds) - frame.size.height));
-            [window setFrameOrigin:frame.origin];
-        }
+    if (!editor) return;
+    if (!expanded) {
+        restingFrame = panel.frame;
+        NSRect screen = (panel.screen ?: NSScreen.mainScreen).visibleFrame;
+        NSRect host = usableHost(targetFrame);
+        NSRect base = (anchor.edge && !NSIsEmptyRect(host)) ? docked(host, restingFrame.size, anchor) : restingFrame;
+        expandedUp = shouldExpandUp(base, host, screen);
     }
-    if (window.miniaturized) [window deminiaturize:nil];
+    expanded = YES;
+    if (panel.miniaturized) [panel deminiaturize:nil];
     if (NSApp.hidden) [NSApp unhide:nil];
+    // Request activation during the click, before the resize animation.
     if (@available(macOS 14.0, *)) [NSApp activate];
     else [NSApp activateIgnoringOtherApps:YES];
-    [window makeKeyAndOrderFront:nil];
-    [window orderFrontRegardless];
+    render();
+    [panel makeKeyAndOrderFront:nil];
+    [panel makeFirstResponder:editor.subviews.firstObject ?: editor];
+    // NSButton finishes tracking after its action. Restore the WebView if the
+    // first click on an inactive window left the button as first responder.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (expanded && panel.visible && !panel.miniaturized &&
+            (panel.firstResponder == panel || panel.firstResponder == plus)) {
+            [panel makeFirstResponder:editor.subviews.firstObject ?: editor];
+        }
+    });
+}
+void PacerCollapse(void) {
+    NSCAssert(NSThread.isMainThread, @"main thread");
+    if (expanded) {
+        expanded = NO;
+        liveResizing = NO;
+        if (resizeGrip) resizeGrip.hidden = YES;
+        [panel makeFirstResponder:nil];
+        if (!anchor.edge || NSIsEmptyRect(targetFrame)) {
+            CGFloat bw = themeId == 3 ? 1.5 : 1.0;
+            CGFloat targetH = currentBarHeight();
+            CGFloat targetW = (mode == 0) ? 296.0 : 416.0;
+            NSRect targetRect = restingFrame;
+            if (fabs(NSHeight(targetRect) - targetH) > 0.5 || fabs(NSWidth(targetRect) - targetW) > 0.5) {
+                CGFloat anchorTop = expandedUp
+                    ? (NSMinY(panel.frame) + targetH)
+                    : (NSMaxY(panel.frame) + (themeId == 2 ? 14.0 : 0.0));
+                targetRect = NSMakeRect(NSMinX(panel.frame), anchorTop - targetH, targetW, targetH);
+                restingFrame = targetRect;
+            }
+            animTargetEditorW = MAX(1.0, NSWidth(panel.frame) - bw * 2.0);
+            animTargetEditorH = MAX(0, NSHeight(panel.frame) - targetH);
+            applyingFrame = YES;
+            transitioning = YES;
+            panel.minSize = NSMakeSize(1, 1);
+            panel.maxSize = NSMakeSize(10000, 10000);
+            BOOL animate = panel.visible && !testing &&
+                !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+            [panel setFrame:targetRect display:YES animate:animate];
+            transitioning = NO;
+            applyingFrame = NO;
+        }
+        editor.hidden = YES;
+        if (editorClip) editorClip.hidden = YES;
+    }
+    render();
 }

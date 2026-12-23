@@ -38,9 +38,7 @@ pub fn simulate_native_started(
         .map_err(code)?
     };
     if result == ResultKind::Asked && !app.state::<Smoke>().0 {
-        if let Some(w) = app.get_webview_window("main") {
-            let _ = w.show();
-        }
+        crate::capsule::present(&app);
     }
     Ok(result)
 }

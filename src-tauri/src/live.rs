@@ -1,4 +1,4 @@
-//! Atomic editor for reviewed native-queue messages. No transport in the core.
+//! Atomic editor for scheduled native-queue messages. No transport in the core.
 use crate::{taskdesk::When, validate, Epoch, Error, Result, Runtime};
 use rusqlite::{params, TransactionBehavior};
 
@@ -10,12 +10,29 @@ pub struct Message {
     pub target: String,
     pub body: String,
     pub when: When,
+    /// Explicit first-use acknowledgement, not a client-side copy of the preference.
     pub accept_queue: bool,
 }
+fn queue_accepted(db: &rusqlite::Connection, key: &str) -> Result<bool> {
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM desktop_queue_consent WHERE account_key=?)",
+        [key],
+        |row| row.get(0),
+    )?)
+}
+
 impl Runtime {
-    pub fn save_message(&mut self, e: &Epoch, msg: Message, now: i64) -> Result<()> {
+    pub fn desktop_queue_accepted(&self, e: &Epoch) -> Result<bool> {
+        let key = self.authorize(e)?;
+        if !key.starts_with("desktop/") {
+            return Err(Error::NotReady);
+        }
+        queue_accepted(&self.store.db, key)
+    }
+
+    pub fn save_message(&mut self, e: &Epoch, msg: Message, now: i64) -> Result<i64> {
         let k = self.authorize(e)?.to_owned();
-        if !k.starts_with("desktop/") || !msg.accept_queue || now < 0 {
+        if !k.starts_with("desktop/") || now < 0 {
             return Err(Error::NotReady);
         }
         validate(&msg.id, 256)?;
@@ -34,6 +51,15 @@ impl Runtime {
             .store
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        // Only a committed task may record the first acknowledgement.
+        if msg.accept_queue {
+            tx.execute(
+                "INSERT OR IGNORE INTO desktop_queue_consent(account_key) VALUES(?)",
+                [&k],
+            )?;
+        } else if !queue_accepted(&tx, &k)? {
+            return Err(Error::NotReady);
+        }
         let n = if let Some(v) = msg.version {
             tx.execute("UPDATE tasks SET body=?,target_id=?,version=version+1 WHERE account_key=? AND task_id=? AND version=?",params![msg.body,msg.target,k,msg.id,v])?
         } else {
@@ -51,7 +77,7 @@ impl Runtime {
             params![k, msg.id],
         )?;
         tx.commit()?;
-        Ok(())
+        Ok(due)
     }
     // Persist the unavailable time after each deadline. Ordinary online waiting
     // (quota or guard) does not consume the missed-send allowance.
@@ -100,6 +126,95 @@ mod tests {
             accept_queue: true,
         }
     }
+    #[test]
+    fn consent_requires_a_successful_save_and_is_scoped_to_the_current_account() {
+        let mut r = Runtime::new(crate::Store::memory().unwrap());
+        let bind = |r: &mut Runtime, account| {
+            let p = r.observe_desktop(true);
+            let e = r.confirm_identity(&p, account).unwrap();
+            r.finish_sync(&e).unwrap();
+            e
+        };
+        let e = bind(&mut r, "desktop/a");
+        assert!(!r.desktop_queue_accepted(&e).unwrap());
+        // An edit conflict occurs after the preference insert. Both must roll back.
+        assert!(r
+            .save_message(
+                &e,
+                Message {
+                    version: Some(9),
+                    ..msg()
+                },
+                10
+            )
+            .is_err());
+        assert!(!r.desktop_queue_accepted(&e).unwrap());
+        assert_eq!(r.save_message(&e, msg(), 10).unwrap(), 15);
+        let next = || Message {
+            id: "next".into(),
+            accept_queue: false,
+            ..msg()
+        };
+        assert_eq!(r.save_message(&e, next(), 20).unwrap(), 25);
+        assert_eq!(
+            r.save_message(
+                &e,
+                Message {
+                    version: Some(1),
+                    when: When::At { at: 55 },
+                    ..next()
+                },
+                30
+            )
+            .unwrap(),
+            55
+        );
+        assert_eq!(r.plans(&e).unwrap().len(), 2);
+        let other = bind(&mut r, "desktop/b");
+        assert!(r.desktop_queue_accepted(&e).is_err());
+        assert!(r.save_message(&e, msg(), 30).is_err());
+        assert!(!r.desktop_queue_accepted(&other).unwrap());
+        assert!(r.save_message(&other, next(), 30).is_err());
+        assert!(r.plans(&other).unwrap().is_empty());
+        let again = bind(&mut r, "desktop/a");
+        assert!(r.desktop_queue_accepted(&again).unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn consent_survives_restart_without_a_pending_task() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("private");
+        let open = || {
+            let mut r = Runtime::new(crate::Store::open_private(&path).unwrap());
+            let p = r.observe_desktop(true);
+            let e = r.confirm_identity(&p, "desktop/test").unwrap();
+            r.finish_sync(&e).unwrap();
+            (r, e)
+        };
+        {
+            let (mut r, e) = open();
+            r.save_message(&e, msg(), 10).unwrap();
+            let attempt = r.reserve(&e, "sample", "target", 1).unwrap();
+            r.received(&e, &attempt).unwrap();
+        }
+        let (mut r, e) = open();
+        assert!(r.snapshot().unwrap().tasks.is_empty());
+        assert!(r.desktop_queue_accepted(&e).unwrap());
+        assert_eq!(
+            r.save_message(
+                &e,
+                Message {
+                    accept_queue: false,
+                    ..msg()
+                },
+                20
+            )
+            .unwrap(),
+            25
+        );
+    }
+
     #[test]
     fn reviewed_queue_is_atomic_scoped_and_pinned() {
         let mut r = Runtime::new(crate::Store::memory().unwrap());

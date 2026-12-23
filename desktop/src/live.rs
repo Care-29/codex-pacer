@@ -31,7 +31,9 @@ struct Session {
 #[derive(serde::Serialize)]
 pub struct View {
     quota: Option<Diagnostic>,
+    projects: Option<Vec<bridge::sidebar::Project>>,
     threads: Vec<Thread>,
+    queue_accepted: bool,
     status: &'static str,
     pending: Option<String>,
     received: bool,
@@ -48,21 +50,24 @@ impl Session {
             .ok_or("unbound")
     }
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn live_view(service: AppState<Service>, core: AppState<Core>, epoch: Epoch) -> Res<View> {
     let h = service.0.lock().map_err(|_| "unavailable")?;
     let v = h.bound(&epoch).ok();
-    let (revision, rules) = if v.is_some() {
-        core.0
-            .lock()
-            .map_err(|_| "unavailable")?
-            .guard_rules(&epoch)
-            .map_err(code)?
+    let ((revision, rules), queue_accepted) = if v.is_some() {
+        let runtime = core.0.lock().map_err(|_| "unavailable")?;
+        (
+            runtime.guard_rules(&epoch).map_err(code)?,
+            runtime.desktop_queue_accepted(&epoch).map_err(code)?,
+        )
     } else {
-        (0, vec![])
+        ((0, vec![]), false)
     };
-    Ok(View {
+    let owner = v.map(|v| v.owner.clone());
+    let mut view = View {
+        queue_accepted,
         quota: v.map(|v| v.quota),
+        projects: None,
         threads: v.map(|v| v.threads.clone()).unwrap_or_default(),
         status: h.status,
         pending: h.pending.clone(),
@@ -70,7 +75,22 @@ pub fn live_view(service: AppState<Service>, core: AppState<Core>, epoch: Epoch)
         reasons: h.reasons.clone(),
         rules,
         revision,
-    })
+    };
+    drop(h);
+    if let Some(owner) = owner {
+        // Follow sidebar edits on the panel refresh, independently of quota
+        // polling. Never let a display-only read block the scheduler lock.
+        view.projects = match bridge::sidebar::load(&owner, &mut view.threads) {
+            Ok(projects) => Some(projects),
+            Err("sidebar") => None,
+            Err(reason) => return Err(reason),
+        };
+        let current = service.0.lock().map_err(|_| "unavailable")?;
+        if current.bound(&epoch)?.owner != owner {
+            return Err("changed");
+        }
+    }
+    Ok(view)
 }
 #[tauri::command]
 pub fn live_refresh(service: AppState<Service>) -> Res<()> {
@@ -87,7 +107,7 @@ pub fn live_save(
     core: AppState<Core>,
     epoch: Epoch,
     message: Message,
-) -> Res<()> {
+) -> Res<i64> {
     if check.0 {
         return Err("read_only");
     }
@@ -96,13 +116,14 @@ pub fn live_save(
     if v.owner != bridge::host()? || !v.threads.iter().any(|t| t.id == message.target) {
         return Err("target");
     }
-    core.0
+    let due = core
+        .0
         .lock()
         .map_err(|_| "unavailable")?
         .save_message(&epoch, message, now())
         .map_err(code)?;
     power::signal().poke();
-    Ok(())
+    Ok(due)
 }
 #[tauri::command]
 pub fn live_ack(

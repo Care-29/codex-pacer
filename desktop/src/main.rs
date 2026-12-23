@@ -8,7 +8,7 @@ mod capsule;
 mod live;
 mod power;
 mod usage;
-use capsule::{capsule_prefs, capsule_smoke, set_capsule_prefs};
+use capsule::{capsule_prefs, capsule_smoke, capsule_theme, set_capsule_prefs, set_capsule_theme};
 use power::{idle_status, set_idle};
 mod guarddesk;
 mod native_work;
@@ -42,7 +42,13 @@ fn finish_panel_check(
             "Failed at {}",
             match stage.as_deref() {
                 Some("early_add") => "add before mount",
-                Some("panel_is_front") => "bring to front",
+                Some("panel_first_focus") => "bring to front after scheduling checks",
+                Some("panel_after_hide") => "restore after hiding",
+                Some("panel_after_minimize") => "restore after minimizing",
+                Some("first_consent") => "first-use acknowledgement",
+                Some("duplicate_save") => "duplicate submission",
+                Some("lost_draft") => "draft recovery",
+                Some("repeated_consent") => "repeated acknowledgement",
                 Some("panel_check_minimized") => "minimize",
                 _ => "editor",
             }
@@ -50,7 +56,7 @@ fn finish_panel_check(
     }
     if state.0 {
         println!(
-            "Ordinary panel: native add before mount, hidden, minimized, focus, target, review and draft recovery = {ok}"
+            "Ordinary panel: native add before mount, hidden, minimized, focus, target, first consent, draft recovery and one-click scheduling = {ok}"
         );
         app.exit(if ok { 0 } else { 2 })
     }
@@ -81,6 +87,7 @@ fn finish_smoke(
     app: tauri::AppHandle,
     smoke: State<'_, Smoke>,
     ok: bool,
+    stage: Option<String>,
 ) -> Result<(), &'static str> {
     if !smoke.0 {
         return Err("not_in_smoke_mode");
@@ -91,7 +98,7 @@ fn finish_smoke(
         );
         app.exit(0);
     } else {
-        eprintln!("pacer ui smoke: failed");
+        eprintln!("pacer ui smoke: failed ({})", stage.as_deref().unwrap_or("unknown"));
         app.exit(2);
     }
     Ok(())
@@ -278,17 +285,17 @@ fn main() {
     let usage_check = !demo && std::env::args().any(|s| s == "--usage-smoke");
     let panel_check_mode = !demo && !usage_check && std::env::args().any(|s| s == "--panel-smoke");
     let mut ctx = tauri::generate_context!();
-    if smoke || bg_smoke || usage_check || panel_check_mode {
-        for w in &mut ctx.config_mut().app.windows {
-            w.visible = false;
-            w.focus = false;
-            // Only the invisible UI harness needs JS to run continuously. Normal hidden
-            // windows retain system energy-saving behavior; background service is Rust.
-            if smoke || usage_check || panel_check_mode {
-                w.background_throttling =
-                    Some(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
-            }
+    for w in &mut ctx.config_mut().app.windows {
+        w.visible = false;
+        w.focus = false;
+        // Only the invisible UI harness needs JS to run continuously. Normal hidden
+        // windows retain system energy-saving behavior; background service is Rust.
+        if smoke || usage_check || panel_check_mode {
+            w.background_throttling =
+                Some(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
         }
+    }
+    if smoke || bg_smoke || usage_check || panel_check_mode {
         // This watchdog belongs only to this disposable test process.
         std::thread::spawn(|| {
             std::thread::sleep(std::time::Duration::from_secs(60));
@@ -309,7 +316,7 @@ fn main() {
         .on_window_event(move |window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                let _ = window.hide();
+                capsule::collapse(window.app_handle());
                 if bg_smoke {
                     let core = window.state::<Core>();
                     let mut r = core.0.lock().unwrap();
@@ -458,6 +465,8 @@ fn main() {
             fixture_enable_notifications,
             capsule_prefs,
             set_capsule_prefs,
+            capsule_theme,
+            set_capsule_theme,
             capsule_smoke,
             idle_status,
             set_idle
@@ -482,9 +491,7 @@ fn main() {
             }
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = event {
-                if let Some(w) = app.get_webview_window("main") {
-                    capsule::present(&w);
-                }
+                capsule::present(app);
             }
         });
 }

@@ -8,7 +8,7 @@ use codex_pacer_core::{
     Epoch,
 };
 use std::sync::atomic::{AtomicI32, Ordering};
-use tauri::{Manager, State};
+use tauri::State;
 static PERMISSION: AtomicI32 = AtomicI32::new(0);
 extern "C" {
     fn PacerNotificationAccess(request: i32, cb: extern "C" fn(i32));
@@ -236,9 +236,7 @@ static NOTIFY_APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::
 extern "C" fn post_failed(v: i32) {
     status(v);
     if let Some(app) = NOTIFY_APP.get() {
-        if let Some(w) = app.get_webview_window("main") {
-            let _ = w.show();
-        }
+        crate::capsule::present(app);
     }
 }
 pub fn deliver(app: &tauri::AppHandle, dest: Route) {
@@ -248,9 +246,7 @@ pub fn deliver(app: &tauri::AppHandle, dest: Route) {
             unsafe { PacerPostGuardNotice(post_failed) }
         }
         Route::Panel => {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.show();
-            }
+            crate::capsule::present(app);
         }
     }
 }

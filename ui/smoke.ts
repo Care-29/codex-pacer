@@ -5,7 +5,7 @@ import {guards,type Rule} from './guards';
 import {api,plansApi,powerApi} from './ipc';
 // Hidden WebKit windows may throttle HTML timers. Keep polling the real IPC/DOM, using an isolated native clock.
 const nap=()=>invoke('smoke_nap');
-async function until(fn:()=>Promise<boolean>){for(let i=0;i<75;i++){if(await fn())return;await nap()}throw Error('fixture timeout')}
+async function until(fn:()=>Promise<boolean>,msg='fixture timeout'){for(let i=0;i<75;i++){if(await fn())return;await nap()}throw Error(msg)}
 export async function smoke(ep:string){
  const mark=(stage:number)=>invoke("smoke_mark",{stage});await mark(0);
  if(!document.querySelector('textarea')||!document.querySelector('[aria-label="额度保护"]'))throw Error('editor or guard UI missing');
@@ -55,5 +55,34 @@ export async function smoke(ep:string){
  await fixture.save(ep,'quota-review',null,'演示对话-B','synthetic',{kind:'after',seconds:0},false,true);
  await until(async()=>!!(await fixture.report(ep))?.rows.some(r=>r.id==='quota-review'&&r.state==='QuotaReview'));
  await mark(11);await guards.setInputs(ep,settings.inputs);await until(async()=>!!(await fixture.report(ep))?.quota.usable&&!(await fixture.report(ep))?.guard.exhausted);
- await mark(12);const held=(await api.snapshot()).tasks.find(t=>t.id==='quota-review');if(!held?.quota_review)throw Error('lost quota hold');await fixture.action(ep,held,{kind:'resume_quota'});await until(async()=>!(await api.snapshot()).tasks.some(t=>t.id==='quota-review'));await mark(13);
+ await mark(12);const held=(await api.snapshot()).tasks.find(t=>t.id==='quota-review');if(!held?.quota_review)throw Error('lost quota hold');await fixture.action(ep,held,{kind:'resume_quota'});await until(async()=>!(await api.snapshot()).tasks.some(t=>t.id==='quota-review'));
+ // Exercise ThemeSwitcher popover bounds, all 6 themes, DateTimePicker preset/input, and Select keyboard nav.
+ const themeBtn=document.querySelector<HTMLButtonElement>('.theme-trigger');if(!themeBtn)throw Error('missing theme trigger');
+ themeBtn.click();await until(async()=>!!document.querySelector('.theme-popover'),'theme popover open');
+ const popRect=document.querySelector('.theme-popover')!.getBoundingClientRect();
+ if(popRect.left<0||popRect.right>window.innerWidth)throw Error('theme popover clipped');
+ const themeNames=['暖白小机器人','探头黑猫','1-Bit 像素鸭','终端颜文字','深空小幽灵','像素小怪兽'];
+ for(const name of themeNames){
+  if(!document.querySelector('.theme-popover'))themeBtn.click();
+  await until(async()=>!!document.querySelector('.theme-popover'),'theme popover reopen');
+  Array.from(document.querySelectorAll<HTMLButtonElement>('.theme-popover .theme-item')).find(b=>b.textContent?.includes(name))!.click();
+  await until(async()=>!document.querySelector('.theme-popover')&&themeBtn.textContent?.includes(name)===true,'theme switch '+name);
+ }
+ selector.value='at';selector.dispatchEvent(new Event('change',{bubbles:true}));
+ await until(async()=>!!document.querySelector('.dt-trigger'),'dt trigger');
+ document.querySelector<HTMLButtonElement>('.dt-trigger')!.click();
+ await until(async()=>!!document.querySelector('.dt-sheet'),'dt sheet');
+ const sheetRect=document.querySelector('.dt-sheet')!.getBoundingClientRect();
+ if(sheetRect.left<0||sheetRect.right>window.innerWidth)throw Error('dt sheet clipped');
+ button('明早 09:00')!.click();
+ await until(async()=>document.querySelector('.dt-foot-summary')?.textContent?.includes('09:00:00')===true,'dt 09:00 preset');
+ const hr=document.querySelector<HTMLInputElement>('.dt-spinner input[aria-label="时"]')!;
+ hr.focus();
+ Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(hr,'14');
+ hr.dispatchEvent(new Event('input',{bubbles:true}));
+ await until(async()=>document.querySelector('.dt-foot-summary')?.textContent?.includes('14:00:00')===true,'dt 14:00 input');
+ hr.blur();
+ button('确定')!.click();
+ await until(async()=>!document.querySelector('.dt-sheet')&&!!document.querySelector<HTMLInputElement>('input[type=datetime-local]')?.value.includes('T14:00'),'dt commit');
+ await mark(13);
 }

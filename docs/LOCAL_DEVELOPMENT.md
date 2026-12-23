@@ -12,7 +12,7 @@
 
 ## 编辑器与保存确认（T01/T02/T04）
 
-普通面板失去应用焦点时可收起，未保存编辑保留在当前连接代次的内存；不写浏览器磁盘，切换绑定立即清除。15/30/60 分钟预设和自定义时长共用校验。保存前展示固定目标、触发与完整正文，返回不会提交。只有 SQLite 写入成功才标为已安排；预览后的额度重置点已改变则保留编辑并要求重核。
+普通面板失去应用焦点时可收起，未保存编辑保留在当前连接代次的内存；不写浏览器磁盘，切换绑定立即清除。15/30/60 分钟预设和自定义时长共用校验。普通模式在编辑页直接提交，首次勾选原生排队说明后，随任务一起将账号确认记录写入 Pacer 的 desktop_queue_consent 表。仅在 SQLite 提交成功后显示预计入队时间。模拟工作区保留草稿预览和额度重置点核对。
 
 ## 隔离对话目录（T03/T08）
 
@@ -28,7 +28,7 @@
 
 ## 额度浮窗
 
-原生可拖动 NSPanel：三种显示模式、剩余/已用、预计重置、保护状态、需核对提示、打开面板与新建入口。右键「安排继续」只填写可编辑草稿，不发送。保持 Dock，无菜单栏。持久模式记住位置，屏幕布局变化时限制在可见区域；普通模式使用可见窗口几何信息进行四边吸附和跟随，可收起或解除吸附。默认仅在 Pacer 或 Codex 前台出现，账号不可用一律收起；始终置顶默认关。
+[一体式浮窗](CAPSULE_ACCEPTANCE.md)复用 Tauri 的 NSWindow，支持拖动、三种显示模式、剩余/已用、预计重置、保护状态、需核对提示、打开面板与新建入口。右键「安排继续」只填写可编辑草稿，不发送。保持 Dock，无菜单栏。持久模式记住位置，屏幕布局变化时限制在可见区域；普通模式使用可见窗口几何信息进行四边吸附和跟随，可收起或解除吸附。默认仅在 Pacer 或 Codex 前台出现，账号不可用一律收起；始终置顶默认关。
 
 ## 当前后台运行契约
 
@@ -36,7 +36,7 @@
 
 ## 本轮验收范围
 
-`scripts/test-lifecycle-fixture.sh` 包含 AppKit 进程事件、空闲断言/唤醒/时区与退出选择、浮窗三组原生验收。只在测试进程临时申请并释放空闲断言，唤醒/锁屏事件采用隔离模拟，不更改任何电源或通知系统设置。`--ui-smoke` 运行真实 WebView、AppKit、IPC、SQLite 与模拟适配器；`--background-smoke` 关闭主窗口后在同一进程完成模拟投递。这些不等于真实 Codex 账号、真实会话送达或合盖验收。
+`scripts/test-lifecycle-fixture.sh` 包含 AppKit 进程事件、空闲断言/唤醒/时区与退出选择、浮窗内容与单窗交互四组原生验收。只在测试进程临时申请并释放空闲断言，唤醒/锁屏事件采用隔离模拟，不更改任何电源或通知系统设置。`--ui-smoke` 运行真实 WebView、AppKit、IPC、SQLite 与模拟适配器；`--background-smoke` 关闭主窗口后在同一进程完成模拟投递。这些不等于真实 Codex 账号、真实会话送达或合盖验收。
 
 ## 启动与数据归属
 
@@ -44,7 +44,7 @@
 
 | 启动方式 | 效果 |
 | --- | --- |
-| 双击开发包 | 普通模式核验桌面身份后展示额度和浮窗。可保存真实定时消息，需明确选用原生队列 |
+| 双击开发包 | 普通模式核验桌面身份后展示额度和浮窗。可保存真实定时消息，首次按账号确认原生队列 |
 | `open -n "$APP" --args --demo` | 内存模拟工作区，退出 Pacer 后清空 |
 | `open -n "$APP" --args --demo-saved` | 持久模拟工作区，重开可复核；同一持久工作区只允许一个后台实例；只写入 Pacer 私有应用数据里的独立 fixture-demo 目录，不读写 Codex 数据 |
 | 关闭模拟模式的窗口 | 隐藏窗口而不退出进程。计时与额度保护继续；点击 Dock 图标重新显示。完全退出 Pacer 才会停止后台服务 |
@@ -66,6 +66,7 @@ npm ci --no-audit --no-fund
 python3 -B -m unittest discover -s spikes/m0 -q
 python3 -B -m unittest discover -s tests/m1 -q
 python3 -B -m unittest discover -s tests/live -q
+node --experimental-strip-types --test tests/live/threadDirectory.test.mjs
 cargo test --locked --manifest-path src-tauri/Cargo.toml --all-targets
 cargo test --locked --manifest-path desktop/Cargo.toml
 ./scripts/test-lifecycle-fixture.sh

@@ -20,11 +20,20 @@ pub struct Gauge {
     next: i64,
 }
 extern "C" {
-    fn PacerStartCapsule(f: i32, p: i32, test: i32, action: extern "C" fn(i32));
+    fn PacerStartCapsule(
+        window: *mut std::ffi::c_void,
+        f: i32,
+        p: i32,
+        test: i32,
+        action: extern "C" fn(i32),
+    );
     fn PacerShowGauge(g: Gauge);
     fn PacerCapsulePrefs() -> i32;
     fn PacerCapsuleSet(v: i32);
-    fn PacerPresentMain(window: *mut std::ffi::c_void);
+    fn PacerCapsuleTheme() -> i32;
+    fn PacerCapsuleSetTheme(v: i32);
+    fn PacerPresentMain();
+    fn PacerCollapse();
     fn PacerCheckClickAdd() -> i32;
     fn PacerGaugeTest() -> i32;
 }
@@ -37,15 +46,11 @@ pub fn take_panel_action() -> i32 {
     PENDING.swap(0, Ordering::AcqRel)
 }
 
-pub fn present(w: &tauri::WebviewWindow) {
-    if let Ok(ptr) = w.ns_window() {
-        // Called on the main thread by AppKit actions or the reopen callback.
-        unsafe { PacerPresentMain(ptr) };
-    } else {
-        let _ = w.unminimize();
-        let _ = w.show();
-        let _ = w.set_focus();
-    }
+pub fn present(app: &tauri::AppHandle) {
+    let _ = app.run_on_main_thread(|| unsafe { PacerPresentMain() });
+}
+pub fn collapse(app: &tauri::AppHandle) {
+    let _ = app.run_on_main_thread(|| unsafe { PacerCollapse() });
 }
 extern "C" fn open(action: i32) {
     if let Some(a) = APP.get() {
@@ -65,9 +70,7 @@ extern "C" fn open(action: i32) {
                 })
                 .unwrap_or(false);
             if !strong {
-                if let Some(w) = a.get_webview_window("main") {
-                    let _ = w.hide();
-                }
+                collapse(a);
             }
             return;
         }
@@ -79,14 +82,21 @@ extern "C" fn open(action: i32) {
             if matches!(action, 1 | 2 | 5) {
                 PENDING.store(action, Ordering::Release);
             }
-            present(&w);
+            present(a);
+            // A click can originate in an inactive capsule. Request keyboard
+            // focus once the WebView is visible, before the editor focuses its field.
+            if matches!(action, 1 | 5) && !w.is_focused().unwrap_or(false) {
+                let _ = w.set_focus();
+            }
             let _ = w.emit("pacer-panel-action", ());
         }
     }
 }
 pub fn start(app: tauri::AppHandle, demo: bool, persist: bool, test: bool) {
+    let window = app.get_webview_window("main").expect("main window");
+    let native = window.ns_window().expect("macOS window");
     if APP.set(app).is_ok() {
-        unsafe { PacerStartCapsule(demo.into(), persist.into(), test.into(), open) }
+        unsafe { PacerStartCapsule(native, demo.into(), persist.into(), test.into(), open) }
     }
 }
 pub fn clear() {
@@ -143,6 +153,37 @@ pub fn set_capsule_prefs(value: i32) -> Result<(), &'static str> {
         return Err("invalid_input");
     }
     unsafe { PacerCapsuleSet(value) };
+    Ok(())
+}
+fn theme_name(id: i32) -> &'static str {
+    match id {
+        1 => "paper-bot",
+        2 => "sage-cat",
+        3 => "retro-duck",
+        4 => "terminal-kaomoji",
+        5 => "cobalt-ghost",
+        _ => "pixel-monster",
+    }
+}
+fn theme_id(name: &str) -> Option<i32> {
+    match name {
+        "pixel-monster" => Some(0),
+        "paper-bot" => Some(1),
+        "sage-cat" => Some(2),
+        "retro-duck" => Some(3),
+        "terminal-kaomoji" => Some(4),
+        "cobalt-ghost" => Some(5),
+        _ => None,
+    }
+}
+#[tauri::command]
+pub fn capsule_theme() -> String {
+    theme_name(unsafe { PacerCapsuleTheme() }).to_string()
+}
+#[tauri::command]
+pub fn set_capsule_theme(theme: String) -> Result<(), &'static str> {
+    let id = theme_id(&theme).ok_or("invalid_theme")?;
+    unsafe { PacerCapsuleSetTheme(id) };
     Ok(())
 }
 #[tauri::command]

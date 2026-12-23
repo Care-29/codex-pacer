@@ -12,9 +12,17 @@ import { smoke } from './smoke';
 import { Usage } from './Usage';
 import { usageApi } from './ipc';
 import { LivePanel, live, type LiveView } from './LivePanel';
+import { MascotLogo } from './MascotLogo';
+import { ThemeHeaderControl, ThemeSettingsBlock } from './ThemeSwitcher';
+import { initTheme, useTheme } from './themes';
 import './style.css';
+
+initTheme();
+
 const modes = { Standby: '待机', Unbound: '等待确认账号', Syncing: '同步中', Ready: '就绪' };
+
 function App() {
+  const [theme] = useTheme();
   useEffect(() => {
     const subscription = listen('pacer-live-changed', () => refresh((n) => n + 1));
     return () => {
@@ -167,8 +175,8 @@ function App() {
       try {
         await smoke(s.epoch);
         await smokeApi.finish(true);
-      } catch {
-        await smokeApi.finish(false);
+      } catch (e) {
+        await smokeApi.finish(false, e instanceof Error ? e.message : String(e));
       }
     })().catch(() => {});
   }, [s, demo]);
@@ -200,6 +208,7 @@ function App() {
       void subscription.then((off) => off());
     };
   }, [canNavigate, s?.epoch]);
+
   if (!demo && s && view)
     return (
       <LivePanel
@@ -210,55 +219,112 @@ function App() {
         reload={() => refresh((n) => n + 1)}
         power={
           idle && (
-            <label>
+            <label className="check-row">
               <input
                 type="checkbox"
+                className="switch"
                 checked={idle.enabled}
                 onChange={(e) => {
                   const value = e.target.checked;
                   run(() => powerApi.set(value));
                 }}
-              />{' '}
-              待发时防止空闲休眠 {idle.held ? '（生效中）' : idle.unavailable ? '（系统不可用）' : ''}
+              />
+              <span>
+                待发时防止空闲休眠{' '}
+                {idle.held ? '（生效中）' : idle.unavailable ? '（系统不可用）' : ''}
+              </span>
             </label>
           )
         }
       />
     );
+
   if (!demo)
     return (
       <main>
         {readTest && s?.mode === 'Unbound' ? (
           <Usage key={s.epoch} epoch={s.epoch} />
         ) : (
-          <p>{note || '正在连接 Codex…'}</p>
+          <div className="center-state">
+            <div className="empty-icon" aria-hidden="true">
+              <MascotLogo theme={theme.id} size="md" />
+            </div>
+            <strong>{note || '正在连接 Codex…'}</strong>
+            <small>保持 Codex 桌面端运行并登录，核验通过后自动进入控制台。</small>
+          </div>
         )}
       </main>
     );
+
+  const statusText = s ? modes[s.mode] : '读取状态';
+  const maxUsedPct = rep?.quota?.usable
+    ? Math.round(Math.max(100 - (rep.quota.five ?? 100), 100 - (rep.quota.week ?? 100)))
+    : 0;
   return (
     <main>
-      <header>CODEX PACER · 本地开发版</header>
-      <h1>{s ? modes[s.mode] : '读取状态'}</h1>
-      <p>隔离模拟工作区 · 只在 Pacer 本机处理，不会操作 Codex。</p>
-      <CapsuleControls />
-      {idle && (
-        <label>
-          <input
-            type="checkbox"
-            checked={idle.enabled}
-            onChange={(e) => {
-              const v = e.target.checked;
-              run(() => powerApi.set(v));
-            }}
-          />
-          仅在任务可自动推进时防止空闲休眠 ·{' '}
-          {idle.unavailable ? '系统无法防止休眠' : idle.held ? '生效中' : '未持有'}
-        </label>
+      <header className={`app-header ${theme.peeking ? 'has-peeking-cat' : ''}`}>
+        <div className="brand">
+          <MascotLogo theme={theme.id} size="md" usedPercent={maxUsedPct} />
+          <span>Codex Pacer</span>
+          <span className="brand-sub">模拟工作区</span>
+        </div>
+        <div className="header-actions">
+          <span className={s?.mode === 'Ready' ? 'status-pill connected' : 'status-pill warn'}>
+            {statusText}
+          </span>
+          <ThemeHeaderControl />
+          <button onClick={() => refresh((n) => n + 1)}>
+            <svg
+              viewBox="0 0 24 24"
+              width="13"
+              height="13"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+              <path d="M21 3v6h-6" />
+            </svg>
+            刷新
+          </button>
+        </div>
+      </header>
+
+      <small className="mt-3">隔离模拟工作区 · 只在 Pacer 本机处理，不会操作 Codex。</small>
+
+      <div className="settings-group mt-3">
+        <ThemeSettingsBlock />
+        <CapsuleControls />
+        {idle && (
+          <div className="power-card">
+            <label className="check-row">
+              <input
+                type="checkbox"
+                className="switch"
+                checked={idle.enabled}
+                onChange={(e) => {
+                  const v = e.target.checked;
+                  run(() => powerApi.set(v));
+                }}
+              />
+              <span>
+                仅在任务可自动推进时防止空闲休眠 ·{' '}
+                {idle.unavailable ? '系统无法防止休眠' : idle.held ? '生效中' : '未持有'}
+              </span>
+            </label>
+          </div>
+        )}
+      </div>
+
+      {(note || receipt) && (
+        <p role="status">
+          {note} {receipt}
+        </p>
       )}
-      <button onClick={() => refresh((n) => n + 1)}>刷新</button>
-      <p role="status">
-        {note} {receipt}
-      </p>
+
       {demo && s?.mode === 'Ready' && settings && (
         <GuardDesk key={'g' + s.epoch} epoch={s.epoch} s={settings} r={rep} run={run} />
       )}
@@ -276,4 +342,5 @@ function App() {
     </main>
   );
 }
+
 createRoot(document.getElementById('root')!).render(<App />);

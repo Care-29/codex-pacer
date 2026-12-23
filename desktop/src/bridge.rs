@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{path::PathBuf, time::Duration};
 pub type Res<T> = Result<T, &'static str>;
+pub mod sidebar;
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Identity {
@@ -31,7 +32,10 @@ impl Identity {
 #[derive(Clone, serde::Serialize)]
 pub struct Thread {
     pub id: String,
-    pub project: String,
+    #[serde(skip)]
+    cwd: String,
+    // Filled only for display. Project roots can differ from the actual cwd.
+    pub project: Option<String>,
     title: String,
     updated: i64,
 }
@@ -89,7 +93,7 @@ fn identity(pid: i32, checkpoint: &Value, projects: &Value) -> Res<Identity> {
         account: accounts.into_iter().next().ok_or("workspace")?,
     })
 }
-pub fn host() -> Res<Identity> {
+fn with_host<T>(read: impl FnOnce(&Connection, Identity) -> Res<T>) -> Res<T> {
     let pid = usage::desktop_pid();
     if pid <= 0 {
         return Err("desktop_unavailable");
@@ -105,24 +109,45 @@ pub fn host() -> Res<Identity> {
             .map_err(|_| "login")?;
         serde_json::from_str(&v).map_err(|_| "desktop_index")
     };
-    identity(
+    let owner = identity(
         pid,
         &setting("client-session-checkpoint")?,
         &setting("new-task-execution-by-account-project")?,
-    )
+    )?;
+    read(&tx, owner)
+}
+pub fn host() -> Res<Identity> {
+    with_host(|_, owner| Ok(owner))
 }
 pub fn directory(owner: &Identity) -> Res<Vec<Thread>> {
     let c = db("state_5.sqlite")?;
+    read_directory(&c, owner)
+}
+
+fn read_directory(c: &Connection, owner: &Identity) -> Res<Vec<Thread>> {
     let ambiguous:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM threads WHERE originator='Codex Desktop' AND creator_user_id=? AND creator_account_id IS NOT NULL AND creator_account_id<>?)",params![owner.user,owner.account],|r|r.get(0)).map_err(|_|"desktop_index")?;
     if ambiguous {
         return Err("workspace");
     }
-    let mut q=c.prepare("SELECT id,cwd,substr(COALESCE(NULLIF(name,''),NULLIF(title,''),'未命名对话'),1,100),updated_at FROM threads WHERE creator_user_id=? AND creator_account_id=? AND originator='Codex Desktop' AND archived=0 AND attached_thread_parent_id IS NULL ORDER BY updated_at DESC,id").map_err(|_|"desktop_index")?;
+    // Internal reviews and agents also have the Desktop originator and can
+    // lack a parent link. Older desktop chats may have no thread_source.
+    let mut q = c
+        .prepare(
+            "SELECT id, cwd, substr(COALESCE(NULLIF(name,''),NULLIF(title,''),'未命名对话'),1,100),
+                    updated_at
+             FROM threads
+             WHERE creator_user_id=? AND creator_account_id=? AND originator='Codex Desktop'
+               AND archived=0 AND attached_thread_parent_id IS NULL
+               AND source='vscode' AND COALESCE(thread_source,'') NOT IN ('guardian_review','subagent')
+             ORDER BY updated_at DESC, id",
+        )
+        .map_err(|_| "desktop_index")?;
     let rows = q
         .query_map(params![owner.user, owner.account], |row| {
             Ok(Thread {
                 id: row.get(0)?,
-                project: row.get(1)?,
+                cwd: row.get(1)?,
+                project: None,
                 title: row.get(2)?,
                 updated: row.get(3)?,
             })
@@ -193,7 +218,7 @@ pub fn submit(
                 json!({"currentAccountOnly":true,"includedThreadIds":[target],"archived":false,"useStateDbOnly":true,"limit":1}),
             )?;
             let rows = page["data"].as_array().ok_or("target")?;
-            if rows.len() != 1 || rows[0]["id"] != target || rows[0]["cwd"] != t.project {
+            if rows.len() != 1 || rows[0]["id"] != target || rows[0]["cwd"] != t.cwd {
                 return Err("target");
             }
             let user = rpc(7, "account/read", json!({"refreshToken":false}))?;
@@ -245,7 +270,8 @@ pub fn synthetic() -> Verified {
         },
         threads: vec![Thread {
             id: "t".into(),
-            project: "p".into(),
+            cwd: "p".into(),
+            project: None,
             title: "title".into(),
             updated: 1,
         }],
@@ -255,6 +281,36 @@ pub fn synthetic() -> Verified {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn desktop_targets_are_filtered_by_source_not_title() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            "CREATE TABLE threads (
+                id TEXT, cwd TEXT DEFAULT '/sample', name TEXT, title TEXT, updated_at INTEGER,
+                creator_user_id TEXT DEFAULT 'u', creator_account_id TEXT DEFAULT 'a',
+                originator TEXT DEFAULT 'Codex Desktop', archived INTEGER DEFAULT 0,
+                attached_thread_parent_id TEXT, source TEXT, thread_source TEXT
+             );
+             INSERT INTO threads (id,name,title,updated_at,source,thread_source) VALUES
+                ('chat','Guardian review','original',3,'vscode','user'),
+                ('old',NULL,'original',1,'vscode',NULL),
+                ('review',NULL,'other',5,'vscode','guardian_review'),
+                ('agent',NULL,'other',6,'vscode','subagent'),
+                ('legacy-agent',NULL,'other',7,'subagent',NULL);
+             INSERT INTO threads (id,source,thread_source,archived,attached_thread_parent_id,creator_user_id) VALUES
+                ('archived','vscode','user',1,NULL,'u'),
+                ('child','vscode','user',0,'chat','u'),
+                ('foreign','vscode','user',0,NULL,'someone-else');",
+        )
+        .unwrap();
+        let rows = read_directory(&c, &synthetic().owner).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].id, "chat");
+        assert_eq!(rows[0].title, "Guardian review");
+        assert_eq!(rows[1].id, "old");
+        assert_eq!(rows[1].title, "original");
+    }
+
     #[test]
     fn single_authenticated_workspace_only() {
         let mut c = json!({"version":1,"identity":{"userId":"u","isAuthenticated":true}});
