@@ -6,6 +6,8 @@
 
 见 [第三阶段运行时验证](M0_PHASE3.md)。检验 V04 和 V09 时应区分同一服务的多个客户端、独立服务与桌面端已经持有的对话。仅在同一运行时验证过的能力不能直接标记为桌面端通过。
 
+[第四阶段](M0_PHASE4.md) 已验证共享服务重连、错误进程与错误运行时的拒绝行为。辅助功能的自有测试面板通过，跨进程目标识别和真实操作仍待验证。
+
 - 本机 `codex --version` 返回 `codex-cli 0.179.0`。`codex queue --help` 支持以 UUID 或完整名称选择会话，说明恢复失败仍可能成功退出。[官方 CLI 参考](https://developers.openai.com/codex/cli/reference/) 说明队列接受文本。Pacer 固定使用核实过的 ID。
 - [App Server 官方文档](https://developers.openai.com/codex/app-server/) 列出了 `account/read`、`account/rateLimits/read`、`account/rateLimits/updated`、`thread/list`、`thread/read`、`turn/interrupt`。中断请求使用 threadId 和 turnId，需观察轮次最终状态。
 - 本机 `codex app-server --help` 列出代理和协议生成工具。它们是否可安全连接到当前桌面端、能否区分 CLI 与桌面对话，尚无结论。不要为验证自动拉起 Codex。
