@@ -112,11 +112,35 @@ fn schedule(
         .map_err(|_| "invalid_clock")?
         .as_secs();
     let now = Now(i64::try_from(now).map_err(|_| "invalid_clock")?);
-    state
-        .0
-        .lock()
-        .map_err(|_| "core_unavailable")?
-        .schedule(&epoch, &id, version, deadline, queued, &now)
+    let mut r = state.0.lock().map_err(|_| "core_unavailable")?;
+    let directory = r.fixture_directory(&epoch).map_err(code)?;
+    let target = r
+        .snapshot()
+        .map_err(code)?
+        .tasks
+        .into_iter()
+        .find(|t| t.id == id && t.version == version)
+        .ok_or("task_changed")?
+        .target;
+    if !directory.iter().any(|c| c.id == target) {
+        return Err("invalid_input");
+    }
+    use codex_pacer_core::plans::Deadline;
+    if matches!(deadline, Deadline::Five { .. } | Deadline::Week { .. }) {
+        let sample = r
+            .fresh_quota(&epoch, now.0)
+            .map_err(code)?
+            .ok_or("reset_changed_review_again")?;
+        let (bucket, expected, cycle) = match deadline {
+            Deadline::Five { cycle, expected } => (sample.five, expected, cycle),
+            Deadline::Week { cycle, expected } => (sample.week, expected, cycle),
+            _ => unreachable!(),
+        };
+        if bucket.cycle != Some(cycle) || bucket.reset != expected {
+            return Err("reset_changed_review_again");
+        }
+    }
+    r.schedule(&epoch, &id, version, deadline, queued, &now)
         .map_err(code)
 }
 #[tauri::command]
@@ -162,6 +186,18 @@ fn get_body(state: State<'_, Core>, epoch: Epoch, id: String) -> Result<String, 
         .body(&epoch, &id)
         .map_err(code)
 }
+// Legacy commands share the same target provenance contract as the reviewed editor.
+fn checked_target(r: &Runtime, epoch: &Epoch, target: &str) -> Result<(), &'static str> {
+    if !r
+        .fixture_directory(epoch)
+        .map_err(code)?
+        .iter()
+        .any(|c| c.id == target)
+    {
+        return Err("invalid_input");
+    }
+    Ok(())
+}
 #[tauri::command]
 fn create_task(
     state: State<'_, Core>,
@@ -170,12 +206,9 @@ fn create_task(
     target: String,
     body: String,
 ) -> Result<(), &'static str> {
-    state
-        .0
-        .lock()
-        .map_err(|_| "core_unavailable")?
-        .create(&epoch, &id, &target, &body)
-        .map_err(code)
+    let r = state.0.lock().map_err(|_| "core_unavailable")?;
+    checked_target(&r, &epoch, &target)?;
+    r.create(&epoch, &id, &target, &body).map_err(code)
 }
 #[tauri::command]
 fn edit_task(
@@ -186,12 +219,9 @@ fn edit_task(
     target: String,
     body: String,
 ) -> Result<(), &'static str> {
-    state
-        .0
-        .lock()
-        .map_err(|_| "core_unavailable")?
-        .edit(&epoch, &id, version, &target, &body)
-        .map_err(code)
+    let r = state.0.lock().map_err(|_| "core_unavailable")?;
+    checked_target(&r, &epoch, &target)?;
+    r.edit(&epoch, &id, version, &target, &body).map_err(code)
 }
 #[tauri::command]
 fn remove_task(
@@ -217,6 +247,12 @@ fn main() {
         for w in &mut ctx.config_mut().app.windows {
             w.visible = false;
             w.focus = false;
+            // Only the invisible UI harness needs JS to run continuously. Normal hidden
+            // windows retain system energy-saving behavior; background service is Rust.
+            if smoke {
+                w.background_throttling =
+                    Some(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
+            }
         }
         // This watchdog belongs only to this disposable test process.
         std::thread::spawn(|| {
@@ -432,7 +468,7 @@ mod tests {
         };
         let s = invoke("get_snapshot", json!({})).unwrap();
         assert_eq!(s["mode"], "Standby");
-        let draft = |epoch: &Value| json!({"id":"fixture","target":"room","body":"synthetic","epoch":epoch});
+        let draft = |epoch: &Value| json!({"id":"fixture","target":"演示对话-A","body":"synthetic","epoch":epoch});
         assert_eq!(
             invoke("create_task", draft(&s["epoch"])).unwrap_err(),
             json!("not_ready")
@@ -444,9 +480,17 @@ mod tests {
             let e = r.confirm_identity(&p, k).unwrap();
             r.finish_sync(&e).unwrap();
         };
-        bind("A");
+        bind("fixture-only");
         let a = invoke("get_snapshot", json!({})).unwrap();
+        let mut wrong = draft(&a["epoch"]);
+        wrong["target"] = json!("方案复核");
+        assert_eq!(
+            invoke("create_task", wrong).unwrap_err(),
+            json!("invalid_input")
+        );
         invoke("create_task", draft(&a["epoch"])).unwrap();
+        assert_eq!(invoke("edit_task",json!({"epoch":a["epoch"],"id":"fixture","version":1,"target":"unknown-id","body":"synthetic"})).unwrap_err(),json!("invalid_input"));
+        assert_eq!(invoke("schedule",json!({"epoch":a["epoch"],"id":"fixture","version":1,"deadline":{"kind":"five","cycle":1,"expected":200},"queued":false})).unwrap_err(),json!("reset_changed_review_again"));
         assert_eq!(
             invoke("get_body", json!({"id":"fixture","epoch":a["epoch"]})).unwrap(),
             json!("synthetic")
