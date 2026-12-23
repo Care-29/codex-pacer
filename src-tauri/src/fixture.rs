@@ -81,7 +81,7 @@ pub fn cycle(now: i64, w: Window) -> u64 {
 pub fn next(now: i64, w: Window) -> i64 {
     now.max(0) - (now.max(0) % span(w)) + span(w)
 }
-const TARGETS: [&str; 2] = ["演示对话-A", "演示对话-B"];
+
 pub struct At(pub i64);
 impl Clock for At {
     fn now_seconds(&self) -> i64 {
@@ -207,7 +207,7 @@ impl Runtime {
                 manual_pause: failed.contains(&p.id),
                 unresolved: false,
                 missed_seconds: Some(*gaps.get(&p.id).unwrap_or(&0)),
-                target: if !TARGETS.contains(&p.target.as_str()) {
+                target: if crate::directory::fixture_target(&p.target).is_none() {
                     Target::Unverified
                 } else if i.idle {
                     Target::Idle

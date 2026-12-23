@@ -12,10 +12,13 @@ export async function smoke(ep:string){
  const openSummary=Array.from(document.querySelectorAll('summary')).find(el=>el.textContent?.startsWith('保护规则'));if(!openSummary)throw Error();openSummary.click();
  button('编辑规则')?.click();await until(async()=>!!button('新增规则'));button('新增规则')!.click();await until(async()=>!!button('移除规则'));button('保存全部规则')!.click();await until(async()=>(await guards.read(ep)).rules.length===1);
  const area=document.querySelector('textarea')!,selector=Array.from(document.querySelectorAll('select')).find(el=>Array.from(el.options).some(opt=>opt.value==='draft'));if(!selector)throw Error();
+ const pick=document.querySelector<HTMLSelectElement>('select[aria-label="固定目标"]')!;await until(async()=>pick.querySelectorAll('optgroup').length===2);
+ if(pick.value!==''||new Set(Array.from(pick.options).filter(o=>o.textContent?.includes('方案复核')).map(o=>o.value)).size<3)throw Error('directory fallback or disambiguation');
+ pick.value='fixture-thread-03';pick.dispatchEvent(new Event('change',{bubbles:true}));
  selector.value='draft';selector.dispatchEvent(new Event('change',{bubbles:true}));
  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(area,'widget smoke draft');area.dispatchEvent(new Event('input',{bubbles:true}));
  await until(async()=>!!button('保存草稿')&&!button('保存草稿')!.disabled);button('保存草稿')!.click();await until(async()=>(await api.snapshot()).tasks.some(x=>x.preview==='widget smoke draft'));
- const widget=(await api.snapshot()).tasks.find(x=>x.preview==='widget smoke draft')!;await api.remove(ep,widget);
+ const widget=(await api.snapshot()).tasks.find(x=>x.preview==='widget smoke draft')!;if(widget.target!=='fixture-thread-03')throw Error('retargeted');await api.remove(ep,widget);
  await fixture.save(ep,'smoke-synthetic',null,'演示对话-A','synthetic',{kind:'after',seconds:60},false);
  await until(async()=>(await powerApi.read()).held);await powerApi.set(false);if((await powerApi.read()).held)throw Error('idle assertion not released');await powerApi.set(true);
  const t=(await api.snapshot()).tasks.find(t=>t.id==='smoke-synthetic');if(!t)throw Error();

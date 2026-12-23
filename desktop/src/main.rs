@@ -55,6 +55,18 @@ fn demo_enabled(demo: State<'_, Demo>) -> bool {
     demo.0
 }
 #[tauri::command]
+fn fixture_directory(
+    state: State<'_, Core>,
+    epoch: Epoch,
+) -> Result<Vec<codex_pacer_core::directory::Conversation>, &'static str> {
+    state
+        .0
+        .lock()
+        .map_err(|_| "unavailable")?
+        .fixture_directory(&epoch)
+        .map_err(code)
+}
+#[tauri::command]
 fn get_plans(
     state: State<'_, Core>,
     epoch: Epoch,
@@ -310,6 +322,7 @@ fn main() {
             finish_smoke,
             refresh_quota,
             quota_recovery,
+            fixture_directory,
             fixture_report,
             save_editor,
             task_action,

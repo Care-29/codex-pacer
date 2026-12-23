@@ -190,6 +190,7 @@ pub mod guard;
 pub mod plans;
 pub mod scheduler;
 
+pub mod directory;
 pub mod fixture;
 pub mod quota;
 

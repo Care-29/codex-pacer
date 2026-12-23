@@ -61,7 +61,7 @@ impl Runtime {
         }
         validate(&d.id, 256)?;
         validate(&d.body, 1 << 20)?;
-        if !["演示对话-A", "演示对话-B"].contains(&d.target.as_str()) || now < 0 {
+        if crate::directory::fixture_target(&d.target).is_none() || now < 0 {
             return Err(Error::Invalid);
         }
         let parts = match &d.when {
