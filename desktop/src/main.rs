@@ -5,6 +5,7 @@ use tauri::{Manager, State};
 mod background;
 mod capsule;
 mod power;
+mod usage;
 use capsule::{capsule_prefs, capsule_smoke, set_capsule_prefs};
 use power::{idle_status, set_idle};
 mod guarddesk;
@@ -242,14 +243,15 @@ fn main() {
     let persistent = std::env::args().any(|s| s == "--demo-saved");
     let smoke = std::env::args().skip(1).any(|s| s == "--ui-smoke");
     let demo = bg_smoke || persistent || smoke || std::env::args().skip(1).any(|s| s == "--demo");
+    let usage_check = !demo && std::env::args().any(|s| s == "--usage-smoke");
     let mut ctx = tauri::generate_context!();
-    if smoke || bg_smoke {
+    if smoke || bg_smoke || usage_check {
         for w in &mut ctx.config_mut().app.windows {
             w.visible = false;
             w.focus = false;
             // Only the invisible UI harness needs JS to run continuously. Normal hidden
             // windows retain system energy-saving behavior; background service is Rust.
-            if smoke {
+            if smoke || usage_check {
                 w.background_throttling =
                     Some(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
             }
@@ -257,12 +259,13 @@ fn main() {
         // This watchdog belongs only to this disposable test process.
         std::thread::spawn(|| {
             std::thread::sleep(std::time::Duration::from_secs(60));
-            eprintln!("pacer ui smoke timed out");
+            eprintln!("Pacer WebView check timed out");
             std::process::exit(3);
         });
     }
     tauri::Builder::default()
         .manage(Demo(demo))
+        .manage(usage::Check(usage_check))
         .manage(power::Power(Mutex::new(power::Idle::new(
             demo,
             !demo || persistent,
@@ -294,7 +297,7 @@ fn main() {
         })
         .manage(Smoke(smoke))
         .setup(move |app| {
-            let store = if demo && (!persistent || smoke || bg_smoke) {
+            let store = if usage_check || (demo && (!persistent || smoke || bg_smoke)) {
                 Store::memory()
             } else {
                 let base = app.path().app_local_data_dir()?;
@@ -364,6 +367,9 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            usage::read_cli_usage,
+            usage::usage_test,
+            usage::finish_usage_test,
             get_snapshot,
             get_body,
             create_task,

@@ -129,6 +129,31 @@ pub fn decode(origin: Origin<'_>, wire: &Value, at: i64) -> Result<Sample> {
     if rate_account_id.is_empty() || wire["accountId"].as_str() != Some(rate_account_id) {
         return Err(Error::Stale);
     }
+    parse_windows(wire, at)
+}
+
+/// Display-only data has no cycles, binding, or path into the refresh coordinator.
+#[derive(Serialize)]
+pub struct Diagnostic {
+    pub at: i64,
+    pub five: f64,
+    pub week: f64,
+    pub five_reset: i64,
+    pub week_reset: i64,
+}
+
+pub fn diagnostic(wire: &Value, at: i64) -> Result<Diagnostic> {
+    let sample = parse_windows(wire, at)?;
+    Ok(Diagnostic {
+        at,
+        five: sample.five.remaining,
+        week: sample.week.remaining,
+        five_reset: sample.five.reset,
+        week_reset: sample.week.reset,
+    })
+}
+
+fn parse_windows(wire: &Value, at: i64) -> Result<Sample> {
     let b = match wire.get("rateLimitsByLimitId") {
         Some(v) if !v.is_null() => v.get("codex"),
         _ => wire.get("rateLimits"),

@@ -18,3 +18,12 @@ export const plansApi={
   pause:(epoch:string,t:Task,paused:boolean)=>invoke<void>('pause_plan',{epoch,id:t.id,version:t.version,paused}),
 };
 export const smokeApi={active:()=>invoke<boolean>('smoke_enabled'),finish:(ok:boolean)=>invoke<void>('finish_smoke',{ok})};
+
+export type UsageSample = {
+  at:number; five:number; week:number; five_reset:number; week_reset:number;
+};
+export const usageApi = {
+  read:(epoch:string)=>invoke<UsageSample>('read_cli_usage',{epoch}),
+  testing:()=>invoke<boolean>('usage_test'),
+  finish:(ok:boolean)=>invoke<void>('finish_usage_test',{ok}),
+};

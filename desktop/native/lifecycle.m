@@ -56,3 +56,15 @@ void PacerStartDesktopObservation(void (*changed)(int)) {
         return NO;
     }, ^(BOOL possibleDesktop) { changed(possibleDesktop ? 1 : 0); });
 }
+
+// Only the local build's known installation. Never launch or activate a GUI.
+int PacerExistingCodexPID(void) {
+    @autoreleasepool {
+        NSArray<NSRunningApplication *> *apps =
+            [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.openai.codex"];
+        if (apps.count != 1) return 0;
+        NSRunningApplication *app = apps.firstObject;
+        if (app.isTerminated || ![app.bundleURL.path isEqualToString:@"/Applications/ChatGPT.app"]) return 0;
+        return app.processIdentifier;
+    }
+}

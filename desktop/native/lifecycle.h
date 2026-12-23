@@ -7,3 +7,4 @@ id PacerObserveDesktop(NSNotificationCenter *center, NSString *target,
                        BOOL (^sample)(void), PacerPresenceChanged changed);
 void PacerCancelObservation(id subscription);
 void PacerStartDesktopObservation(void (*changed)(int));
+int PacerExistingCodexPID(void);
