@@ -38,6 +38,7 @@ def desktop():
 
 class Sidecar:
     methods = READS
+    read_timeout = 20
 
     def __init__(self):
         self.sequence = 0
@@ -69,7 +70,7 @@ class Sidecar:
             raise ValueError("not a probe method")
         self.sequence += 1
         self.send({"id": self.sequence, "method": method, "params": params})
-        end = time.monotonic() + 20
+        end = time.monotonic() + self.read_timeout
         while time.monotonic() < end:
             if b"\n" not in self.buf:
                 stream = self.process.stdout
