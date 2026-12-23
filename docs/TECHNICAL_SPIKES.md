@@ -6,7 +6,7 @@
 
 见 [第三阶段运行时验证](M0_PHASE3.md)。检验 V04 和 V09 时应区分同一服务的多个客户端、独立服务与桌面端已经持有的对话。仅在同一运行时验证过的能力不能直接标记为桌面端通过。
 
-[第四阶段](M0_PHASE4.md) 已验证共享服务重连、错误进程与错误运行时的拒绝行为。辅助功能的自有测试面板通过。授权后取得过真实窗口，仍需核对前台对话 ID 和原生控件操作结果。
+[第四阶段](M0_PHASE4.md) 已验证共享服务重连、错误进程与错误运行时的拒绝行为。辅助功能的自有测试面板通过。真实窗口授权后未识别到对话 ID 或编辑器，AXManualAccessibility 返回 -25205。V08 保留手选，不能启用界面自动发送或停止。
 
 - 本机 `codex --version` 返回 `codex-cli 0.179.0`。`codex queue --help` 支持以 UUID 或完整名称选择会话，说明恢复失败仍可能成功退出。[官方 CLI 参考](https://developers.openai.com/codex/cli/reference/) 说明队列接受文本。Pacer 固定使用核实过的 ID。
 - [App Server 官方文档](https://developers.openai.com/codex/app-server/) 列出了 `account/read`、`account/rateLimits/read`、`account/rateLimits/updated`、`thread/list`、`thread/read`、`turn/interrupt`。中断请求使用 threadId 和 turnId，需观察轮次最终状态。
