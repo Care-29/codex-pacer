@@ -1,4 +1,4 @@
-//! Only for the explicit persistent fixture. Keep a single actor per saved
+//! Keep a single actor per persistent private or demo
 //! demo workspace, including across two "open -n" processes.
 use std::{
     fs::{File, OpenOptions},
@@ -20,10 +20,10 @@ pub fn acquire(dir: &Path) -> io::Result<File> {
         .open(dir.join("worker.lock"))?;
     let m = f.metadata()?;
     if !m.is_file() || m.nlink() != 1 {
-        return Err(io::Error::other("unsafe fixture lock"));
+        return Err(io::Error::other("unsafe worker lock"));
     }
     if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        return Err(io::Error::other("persistent demo is already running"));
+        return Err(io::Error::other("Pacer workspace is already running"));
     }
     Ok(f)
 }

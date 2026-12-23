@@ -321,8 +321,10 @@ dependencies = [
  "cc",
  "codex-pacer-core",
  "libc",
+ "rusqlite",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
 ]

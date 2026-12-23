@@ -3,7 +3,9 @@ use std::sync::Mutex;
 use tauri::{Manager, State};
 
 mod background;
+mod bridge;
 mod capsule;
+mod live;
 mod power;
 mod usage;
 use capsule::{capsule_prefs, capsule_smoke, set_capsule_prefs};
@@ -23,6 +25,20 @@ use background::{fixture_report, save_editor, task_action};
 struct Core(Mutex<Runtime>);
 struct Demo(bool);
 struct Smoke(bool);
+struct PanelCheck(bool);
+#[tauri::command]
+fn panel_check(state: State<PanelCheck>) -> bool {
+    state.0
+}
+#[tauri::command]
+fn finish_panel_check(app: tauri::AppHandle, state: State<PanelCheck>, ok: bool) {
+    if state.0 {
+        println!(
+            "Ordinary panel: quota, editor, target selection, queue confirmation and return = {ok}"
+        );
+        app.exit(if ok { 0 } else { 2 })
+    }
+}
 #[tauri::command]
 fn smoke_enabled(smoke: State<'_, Smoke>) -> bool {
     smoke.0
@@ -244,14 +260,15 @@ fn main() {
     let smoke = std::env::args().skip(1).any(|s| s == "--ui-smoke");
     let demo = bg_smoke || persistent || smoke || std::env::args().skip(1).any(|s| s == "--demo");
     let usage_check = !demo && std::env::args().any(|s| s == "--usage-smoke");
+    let panel_check_mode = !demo && !usage_check && std::env::args().any(|s| s == "--panel-smoke");
     let mut ctx = tauri::generate_context!();
-    if smoke || bg_smoke || usage_check {
+    if smoke || bg_smoke || usage_check || panel_check_mode {
         for w in &mut ctx.config_mut().app.windows {
             w.visible = false;
             w.focus = false;
             // Only the invisible UI harness needs JS to run continuously. Normal hidden
             // windows retain system energy-saving behavior; background service is Rust.
-            if smoke || usage_check {
+            if smoke || usage_check || panel_check_mode {
                 w.background_throttling =
                     Some(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
             }
@@ -265,7 +282,9 @@ fn main() {
     }
     tauri::Builder::default()
         .manage(Demo(demo))
+        .manage(live::Service::default())
         .manage(usage::Check(usage_check))
+        .manage(PanelCheck(panel_check_mode))
         .manage(power::Power(Mutex::new(power::Idle::new(
             demo,
             !demo || persistent,
@@ -297,7 +316,10 @@ fn main() {
         })
         .manage(Smoke(smoke))
         .setup(move |app| {
-            let store = if usage_check || (demo && (!persistent || smoke || bg_smoke)) {
+            let store = if usage_check
+                || panel_check_mode
+                || (demo && (!persistent || smoke || bg_smoke))
+            {
                 Store::memory()
             } else {
                 let base = app.path().app_local_data_dir()?;
@@ -309,6 +331,11 @@ fn main() {
                 }))
             }
             .map_err(|e| std::io::Error::other(code(e)))?;
+            if !demo && !usage_check && !panel_check_mode {
+                app.manage(saved_lock::acquire(
+                    &app.path().app_local_data_dir()?.join("private"),
+                )?);
+            }
             if persistent && !smoke && !bg_smoke {
                 app.manage(saved_lock::acquire(
                     &app.path().app_local_data_dir()?.join("fixture-demo"),
@@ -347,7 +374,7 @@ fn main() {
                 app.handle().clone(),
                 demo,
                 !demo || persistent,
-                smoke || bg_smoke,
+                smoke || bg_smoke || panel_check_mode || usage_check,
             );
             if demo {
                 background::start(app.handle().clone(), epoch, bg_smoke);
@@ -363,10 +390,20 @@ fn main() {
             #[cfg(target_os = "macos")]
             if !demo {
                 lifecycle::start(app.handle().clone());
+                if !usage_check {
+                    live::start(app.handle().clone());
+                }
             }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            panel_check,
+            finish_panel_check,
+            live::live_save,
+            live::live_refresh,
+            live::live_view,
+            live::live_ack,
+            live::live_limits,
             usage::read_cli_usage,
             usage::usage_test,
             usage::finish_usage_test,

@@ -1,4 +1,4 @@
-//! An explicit, read-only sample from the installed CLI. No task access or binding.
+//! Bounded stdio transport and the isolated read-only diagnostic.
 use super::{Core, Demo};
 use codex_pacer_core::{
     quota::{diagnostic, Diagnostic},
@@ -21,7 +21,7 @@ extern "C" {
     fn PacerExistingCodexPID() -> i32;
 }
 
-fn sanitize(a: &Value, b: &Value, first: &Value, last: &Value, now: i64) -> Result<Diagnostic> {
+pub fn sanitize(a: &Value, b: &Value, first: &Value, last: &Value, now: i64) -> Result<Diagnostic> {
     let identity = |v: &Value| {
         v["account"]["type"] == "chatgpt"
             && v["userId"].as_str().is_some_and(|u| !u.trim().is_empty())
@@ -40,9 +40,14 @@ fn sanitize(a: &Value, b: &Value, first: &Value, last: &Value, now: i64) -> Resu
     diagnostic(last, now).map_err(|_| "quota_unavailable")
 }
 
-fn exchange(input: &mut impl Write, output: impl Read) -> Result<Diagnostic> {
+pub type Rpc<'a> = dyn FnMut(u32, &str, Value) -> Result<Value> + 'a;
+pub fn connected<T>(
+    input: &mut impl Write,
+    output: impl Read,
+    work: impl FnOnce(&mut Rpc) -> Result<T>,
+) -> Result<T> {
     let mut reader = BufReader::new(output.take(4 * 1024 * 1024));
-    // Fixed request set. No IPC data is interpolated into CLI requests.
+    // Callers select fixed methods. All arguments are serialized as JSON.
     let mut call = |id: u32, method: &str, params: Value| -> Result<Value> {
         writeln!(
             input,
@@ -75,19 +80,29 @@ fn exchange(input: &mut impl Write, output: impl Read) -> Result<Diagnostic> {
         "initialize",
         json!({"clientInfo":{"name":"codex_pacer","title":"Codex Pacer","version":"0.1.0"},"capabilities":{"experimentalApi":true}}),
     )?;
-    let who = json!({"refreshToken":false});
-    let limits = json!({"excludeResetCreditDetails":true});
-    let a = call(2, "account/read", who.clone())?;
-    if a["account"]["type"] != "chatgpt" {
-        return Err("identity_unavailable");
-    }
-    let first = call(3, "account/rateLimits/read", limits.clone())?;
-    let last = call(4, "account/rateLimits/read", limits)?;
-    let b = call(5, "account/read", who)?;
-    sanitize(&a, &b, &first, &last, super::background::now())
+    work(&mut call)
+}
+fn exchange(input: &mut impl Write, output: impl Read) -> Result<Diagnostic> {
+    connected(input, output, |call| {
+        let who = json!({"refreshToken":false});
+        let limits = json!({"excludeResetCreditDetails":true});
+        let a = call(2, "account/read", who.clone())?;
+        if a["account"]["type"] != "chatgpt" {
+            return Err("identity_unavailable");
+        }
+        let first = call(3, "account/rateLimits/read", limits.clone())?;
+        let last = call(4, "account/rateLimits/read", limits)?;
+        let b = call(5, "account/read", who)?;
+        sanitize(&a, &b, &first, &last, super::background::now())
+    })
 }
 
-fn sample() -> Result<Diagnostic> {
+pub fn desktop_pid() -> i32 {
+    unsafe { PacerExistingCodexPID() }
+}
+pub fn server<T: Send + 'static>(
+    work: impl FnOnce(std::process::ChildStdin, std::process::ChildStdout) -> Result<T> + Send + 'static,
+) -> Result<T> {
     let _guard = READING.try_lock().map_err(|_| "in_progress")?;
     let pid = unsafe { PacerExistingCodexPID() };
     if pid <= 0 {
@@ -101,11 +116,11 @@ fn sample() -> Result<Diagnostic> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| "cli_unavailable")?;
-    let mut input = child.stdin.take().unwrap();
+    let input = child.stdin.take().unwrap();
     let output = child.stdout.take().unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let _ = tx.send(exchange(&mut input, output));
+        let _ = tx.send(work(input, output));
     });
     let result = rx
         .recv_timeout(Duration::from_secs(35))
@@ -123,7 +138,10 @@ fn sample() -> Result<Diagnostic> {
     if unsafe { PacerExistingCodexPID() } != pid {
         return Err("desktop_changed");
     }
-    let data = result?;
+    result
+}
+fn sample() -> Result<Diagnostic> {
+    let data = server(|mut input, output| exchange(&mut input, output))?;
     let n = super::background::now();
     if n < data.at
         || n - data.at >= codex_pacer_core::quota::TTL
