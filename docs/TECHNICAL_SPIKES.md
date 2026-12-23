@@ -1,6 +1,6 @@
 # 首版技术验证清单
 
-**M0 已有部分真机证据。** 见 [第一阶段](M0_BRIDGE.md) 和 [第二阶段](M0_PHASE2.md)。V01–V04 已覆盖部分场景，V08 验证了权限拒绝降级，V09 真实跨进程中断失败，V11 通过一次新建及投递测试。下表保留完整验收要求，未执行真实切号或关闭桌面端。
+**M0 已有部分真机证据。** 当前进展和 V01–V12 逐项结论见 [M0 六阶段验证总报告](M0_SUMMARY.md)。下表保留完整验收要求，未执行真实切号或关闭桌面端。
 
 ## 已核对的接口
 
@@ -12,7 +12,7 @@
 
 [第六阶段](M0_PHASE6.md) 在同一隔离对话验证了三次独立定时入队和完成，全程未调用桌面宿主工具。原生排队有可复现样本，仍不能独立断定桌面端空闲。索引和轮次接口三次出现运行状态冲突，只读身份及额度查询也曾失败。
 
-- 本机 `codex --version` 返回 `codex-cli 0.179.0`。`codex queue --help` 支持以 UUID 或完整名称选择会话，说明恢复失败仍可能成功退出。[官方 CLI 参考](https://developers.openai.com/codex/cli/reference/) 说明队列接受文本。Pacer 固定使用核实过的 ID。
+- [第一阶段](M0_BRIDGE.md) 本机 `codex --version` 返回 `codex-cli 0.179.0`，[第二阶段](M0_PHASE2.md) 后续采样为 `0.180.0-alpha.5`。`codex queue --help` 支持以 UUID 或完整名称选择会话，说明恢复失败仍可能成功退出。[官方 CLI 参考](https://developers.openai.com/codex/cli/reference/) 说明队列接受文本。Pacer 固定使用核实过的 ID。
 - [App Server 官方文档](https://developers.openai.com/codex/app-server/) 列出了 `account/read`、`account/rateLimits/read`、`account/rateLimits/updated`、`thread/list`、`thread/read`、`turn/interrupt`。中断请求使用 threadId 和 turnId，需观察轮次最终状态。
 - 本机 `codex app-server --help` 列出代理和协议生成工具。它们是否可安全连接到当前桌面端、能否区分 CLI 与桌面对话，尚无结论。不要为验证自动拉起 Codex。
 
