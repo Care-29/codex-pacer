@@ -10,6 +10,17 @@ int main(void){@autoreleasepool{[NSApplication sharedApplication];
  PacerCapsuleSet(2|4);assert([summary.title containsString:@"86%"]&&[summary.title containsString:@"100%"]&&!detail.hidden);
  [plus performClick:nil];assert(opened==1);[summary performClick:nil];assert(opened==0);
  PacerCapsuleSet(0);assert(plus.hidden&&detail.hidden);data.five=-1;render();assert([summary.title containsString:@"未知"]);
+ NSRect host=NSMakeRect(100,200,900,600);
+ for(NSInteger side=1;side<=4;side++){
+  NSRect box=docked(host,NSMakeSize(400,40),(PacerAnchor){side,.35});
+  PacerAnchor snap=nearestEdge(host,box);assert(snap.edge==side&&fabs(snap.ratio-.35)<.003);
+  NSRect moved=docked(NSOffsetRect(host,300,60),box.size,snap);
+  assert(NSEqualRects(moved,NSOffsetRect(box,300,60)));
+ }
+ assert(nearestEdge(host,NSMakeRect(150,500,400,40)).edge==0);
+ [foldButton performClick:nil];assert(folded&&summary.hidden&&panel.frame.size.height==26);
+ [foldButton performClick:nil];assert(!folded&&!summary.hidden);
+ PacerCapsuleSet(65);assert(!anchor.edge);PacerCapsuleSet(1);assert(anchor.edge==1&&anchor.ratio==.5);
  // Isolated delivery; do not post a real workspace or lock event.
  NSNotificationCenter *fixture=[NSNotificationCenter new];observeWorkspace(fixture);
  [fixture postNotificationName:NSWorkspaceSessionDidResignActiveNotification object:nil];

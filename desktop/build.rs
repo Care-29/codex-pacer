@@ -14,6 +14,8 @@ fn main() {
             .compile("pacer_present");
         println!("cargo:rerun-if-changed=native/power.m");
         println!("cargo:rerun-if-changed=native/capsule.m");
+        println!("cargo:rerun-if-changed=native/docking.h");
+        println!("cargo:rustc-link-lib=framework=CoreGraphics");
         println!("cargo:rustc-link-lib=framework=IOKit");
         println!("cargo:rustc-link-lib=framework=AppKit");
     }

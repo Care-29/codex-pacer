@@ -109,7 +109,7 @@ pub fn capsule_prefs() -> i32 {
 }
 #[tauri::command]
 pub fn set_capsule_prefs(value: i32) -> Result<(), &'static str> {
-    if !(0..=30).contains(&value) || value & 3 == 3 {
+    if !(0..=126).contains(&value) || value & 3 == 3 {
         return Err("invalid_input");
     }
     unsafe { PacerCapsuleSet(value) };
@@ -118,4 +118,26 @@ pub fn set_capsule_prefs(value: i32) -> Result<(), &'static str> {
 #[tauri::command]
 pub fn capsule_smoke(s: tauri::State<'_, Smoke>) -> bool {
     s.0 && unsafe { PacerGaugeTest() != 0 }
+}
+
+pub fn live(
+    q: codex_pacer_core::quota::Diagnostic,
+    count: usize,
+    attention: bool,
+    blocked: bool,
+    next: Option<i64>,
+) {
+    let g = Gauge {
+        ready: 1,
+        wait: count.min(i32::MAX as usize) as i32,
+        attention: attention.into(),
+        guard: blocked.into(),
+        five: q.five,
+        week: q.week,
+        updated: q.at,
+        freset: q.five_reset,
+        wreset: q.week_reset,
+        next: next.unwrap_or(0),
+    };
+    unsafe { PacerShowGauge(g) }
 }
