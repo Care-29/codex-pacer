@@ -186,12 +186,13 @@ def experiment():
     return result
 
 
-def run():
+def run(script=__file__):
     cli = shutil.which("codex")
     if not cli:
         raise FileNotFoundError
     # Run as a separate script only. Neither real auth nor user config is inherited.
-    with TemporaryDirectory(prefix="pacer-queue-") as root:
+    # Keep the Unix socket path under macOS's sockaddr_un length limit.
+    with TemporaryDirectory(prefix="pacer-queue-", dir="/private/tmp" if sys.platform == "darwin" else None) as root:
         work = Path(root) / "empty"
         work.mkdir()
         home = Path(root) / "test-codex"
@@ -199,16 +200,20 @@ def run():
         (home / "config.toml").write_text('cli_auth_credentials_store = "file"\nopenai_base_url = "http://127.0.0.1:1/v1"\n')
         env = {"PATH": str(Path(cli).parent) + ":/usr/bin:/bin", "HOME": root,
                "CODEX_HOME": str(home), "TMPDIR": root, "LANG": "en_US.UTF-8"}
-        proc = subprocess.run([sys.executable, "-B", str(Path(__file__).resolve()), "--child"],
+        proc = subprocess.run([sys.executable, "-B", str(Path(script).resolve()), "--child"],
                               cwd=work, env=env, timeout=90)
         return proc.returncode
+
+
+def check_child():
+    root = Path(os.environ["HOME"])
+    if (not root.name.startswith("pacer-queue-") or Path.cwd() != (root / "empty").resolve()
+            or Path(os.environ["CODEX_HOME"]) != root / "test-codex"):
+        sys.exit("Run queue_lab.py without arguments")
 
 
 if __name__ == "__main__":
     if sys.argv[1:] != ["--child"]:
         sys.exit(run())
-    root = Path(os.environ["HOME"])
-    if (not root.name.startswith("pacer-queue-") or Path.cwd() != (root / "empty").resolve()
-            or Path(os.environ["CODEX_HOME"]) != root / "test-codex"):
-        sys.exit("Run queue_lab.py without arguments")
+    check_child()
     print(json.dumps(experiment(), indent=2))
