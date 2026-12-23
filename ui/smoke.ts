@@ -30,4 +30,12 @@ export async function smoke(ep:string){
  if(!five||!week||!(await guards.read(ep)).notice||!(await api.snapshot()).tasks.some(t=>t.id==='protected'))throw Error('block or panel fallback missing');
  await guards.reply(ep,version,week,'Snooze');await guards.reply(ep,version,five,'Allow');
  await until(async()=>!(await api.snapshot()).tasks.some(t=>t.id==='protected'));
+ // Test that the real window IPC controls cannot implicitly release stale or exhausted usage.
+ await guards.recovery(ep,true);await guards.setInputs(ep,{...settings.inputs,fresh:false});
+ await until(async()=>!!(await fixture.report(ep))?.quota.needs_manual);
+ await guards.setInputs(ep,{...settings.inputs,week:0});await until(async()=>!!(await fixture.report(ep))?.quota.needs_manual);await guards.refresh(ep);
+ await fixture.save(ep,'quota-review',null,'演示对话-B','synthetic',{kind:'after',seconds:0},false,true);
+ await until(async()=>!!(await fixture.report(ep))?.rows.some(r=>r.id==='quota-review'&&r.state==='QuotaReview'));
+ await guards.setInputs(ep,settings.inputs);await until(async()=>!!(await fixture.report(ep))?.quota.usable&&!(await fixture.report(ep))?.guard.exhausted);
+ const held=(await api.snapshot()).tasks.find(t=>t.id==='quota-review');if(!held?.quota_review)throw Error('lost quota hold');await fixture.action(ep,held,{kind:'resume_quota'});await until(async()=>!(await api.snapshot()).tasks.some(t=>t.id==='quota-review'));
 }

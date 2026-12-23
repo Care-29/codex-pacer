@@ -81,6 +81,7 @@ pub fn start(app: tauri::AppHandle, epoch: Epoch, bg_smoke: bool) {
                         if let Ok(mut p) = app.state::<crate::power::Power>().0.lock() {
                             p.update(
                                 h.config.online
+                                    && !report.quota.needs_manual
                                     && report
                                         .rows
                                         .iter()
@@ -147,14 +148,16 @@ pub fn save_editor(
     host: State<'_, Service>,
     epoch: Epoch,
     editor: codex_pacer_core::taskdesk::Editor,
+    quota_review: Option<bool>,
 ) -> Result<(), &'static str> {
     let h = host.0.lock().map_err(|_| "unavailable")?;
     h.check(&epoch)?;
-    let fresh = h.config.fresh && h.config.online;
-    core.0
-        .lock()
-        .map_err(|_| "unavailable")?
-        .save_fixture_task(&epoch, editor, now(), fresh)
+    let mut r = core.0.lock().map_err(|_| "unavailable")?;
+    let n = now();
+    r.poll_fixture_quota(&epoch, n, &h.config, codex_pacer_core::quota::Reason::Timer)
+        .map_err(code)?;
+    let fresh = r.fresh_quota(&epoch, n).map_err(code)?.is_some();
+    r.save_fixture_policy(&epoch, editor, n, fresh, quota_review)
         .map_err(code)
 }
 #[tauri::command]

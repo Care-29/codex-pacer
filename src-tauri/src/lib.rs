@@ -46,6 +46,7 @@ pub struct Snapshot {
 
 pub struct Runtime {
     store: Store,
+    refresh: quota::Refresh,
     mode: Mode,
     epoch: Epoch,
     account: Option<String>,
@@ -54,6 +55,7 @@ impl Runtime {
     pub fn new(store: Store) -> Self {
         Self {
             store,
+            refresh: Default::default(),
             mode: Mode::Standby,
             epoch: Epoch::new(),
             account: None,
@@ -67,6 +69,7 @@ impl Runtime {
             .query_row("SELECT EXISTS (SELECT 1 FROM tasks)", [], |r| r.get(0))?)
     }
     fn reset(&mut self, mode: Mode) -> Epoch {
+        self.refresh = Default::default();
         self.mode = mode;
         self.account = None;
         self.epoch = Epoch::new();
@@ -97,8 +100,9 @@ impl Runtime {
         if self.mode != Mode::Syncing {
             return Err(Error::NotReady);
         }
-        let key = self.account.as_deref().ok_or(Error::NotReady)?;
-        let (tasks, unresolved) = self.store.snapshot(key)?;
+        let key = self.account.clone().ok_or(Error::NotReady)?;
+        self.load_quota(&key)?;
+        let (tasks, unresolved) = self.store.snapshot(&key)?;
         self.mode = Mode::Ready;
         Ok(Snapshot {
             mode: self.mode,
@@ -187,5 +191,6 @@ pub mod plans;
 pub mod scheduler;
 
 pub mod fixture;
+pub mod quota;
 
 pub mod taskdesk;

@@ -33,8 +33,13 @@ pub fn signal() -> &'static Signal {
 }
 static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
 extern "C" fn changed() {
-    signal().poke();
     if let Some(a) = APP.get() {
+        if let Some(c) = a.try_state::<super::Core>() {
+            if let Ok(mut r) = c.0.lock() {
+                r.request_quota_event();
+            }
+        }
+        signal().poke();
         let _ = a.emit("pacer-clock-changed", ());
     }
 }

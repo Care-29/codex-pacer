@@ -13,12 +13,14 @@ export function GuardDesk({epoch,s,r,run}:Props){
  const [draft,edit]=useState<Rule[]|null>(null),[base,setBase]=useState(0),[inputs,setInputs]=useState<Inputs|null>(null),[used,setUsed]=useState(false);
  const rows=draft??s.rules,cfg=inputs??s.inputs;const set=(n:number,x:Rule)=>edit(rows.map((r,i)=>i===n?x:r));
  const change=(p:Partial<Inputs>)=>setInputs({...cfg,...p});
- const reading=(p:number)=>s.inputs.online&&s.inputs.fresh?(used?100-p:p)+'%':'暂不可用';
+ const q=r?.quota;const reading=(p:number|null|undefined)=>p!=null&&q?.usable?(used?100-p:p)+'%':'暂不可用';
  const act=r?.guard;
  return <section aria-label="额度保护"><h2>额度与保护</h2><div className="quota">
- <div><b>5 小时{used?'已用':'剩余'} {reading(s.inputs.five)}</b><small>模拟重置 {r?time(r.five_reset):'读取中'}</small></div>
- <div><b>每周{used?'已用':'剩余'} {reading(s.inputs.week)}</b><small>模拟重置 {r?time(r.week_reset):'读取中'}</small></div></div>
+ <div><b>5 小时{used?'已用':'剩余'} {reading(q?.five)}</b><small>模拟重置 {q?.five_reset?time(q.five_reset):'暂不可用'}</small></div>
+ <div><b>每周{used?'已用':'剩余'} {reading(q?.week)}</b><small>模拟重置 {q?.week_reset?time(q.week_reset):'暂不可用'}</small></div></div>
  <label><input type="checkbox" checked={used} onChange={e=>setUsed(e.target.checked)}/>显示已用比例（规则始终按剩余比例）</label>
+ <p>上次有效读取：{q?.sampled_at!=null?time(q.sampled_at):'暂无'}。{q?.needs_manual?'等待手动刷新成功后恢复。':''}</p><button onClick={()=>run(()=>guards.refresh(epoch))}>重新读取额度</button>
+ <label><input type="checkbox" checked={q?.manual_recovery??false} onChange={e=>{const v=e.target.checked;run(()=>guards.recovery(epoch,v))}}/>额度数据失效后，必须手动刷新成功才恢复调度</label>
  <p>本地检查：{r?time(r.now):'等候后台运行'}。{act?.stale?'额度数据失效，暂停新的模拟投递。':act?.exhausted?'额度已耗尽，放行也不会派发。':act?.stopped?'已暂停 Pacer 模拟发送。':act?.pause_new?'保护条件命中，阻止新的模拟投递。':'无额度阻断。'}</p>
  {s.notice&&<p role="status">{s.notice}</p>}
  {act&&act.active.length>0&&<aside aria-label="当前保护"><strong>当前命中的阈值</strong>{act.deadline!==null&&<p>核心倒计时：{Math.max(0,act.deadline-(r?.now??0))} 秒。关闭窗口不会放行。</p>}

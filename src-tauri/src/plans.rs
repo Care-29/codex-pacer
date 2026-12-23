@@ -134,7 +134,7 @@ impl Runtime {
         let mut result = Vec::new();
         for p in plans {
             let mut state = observe(&p);
-            state.manual_pause |= p.paused;
+            state.manual_pause |= p.paused || self.store.db.query_row("SELECT EXISTS(SELECT 1 FROM task_quota WHERE account_key=? AND task_id=? AND held=1)",params![k,p.id],|r|r.get::<_,bool>(0))?;
             state.unresolved |= self.store.db.query_row(
                 "SELECT EXISTS(SELECT 1 FROM open_attempts WHERE account_key=? AND target_id=?)",
                 params![k, p.target],

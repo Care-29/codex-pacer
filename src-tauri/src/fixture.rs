@@ -95,6 +95,7 @@ pub struct Row {
 }
 #[derive(Serialize, Clone)]
 pub struct Report {
+    pub quota: crate::quota::View,
     pub now: i64,
     pub five_reset: i64,
     pub week_reset: i64,
@@ -139,6 +140,7 @@ impl Runtime {
         self.require_fixture(e)?;
         Ok(self.store.db.query_row("SELECT EXISTS(SELECT 1 FROM plans p JOIN tasks t USING(account_key,task_id)
         WHERE p.account_key='fixture-only' AND p.paused=0 AND p.due<=?
+        AND NOT EXISTS(SELECT 1 FROM task_quota q WHERE q.account_key=p.account_key AND q.task_id=p.task_id AND q.held=1)
         AND NOT EXISTS(SELECT 1 FROM fixture_failed f WHERE f.account_key=p.account_key AND f.task_id=p.task_id)
         AND NOT EXISTS(SELECT 1 FROM open_attempts a WHERE a.account_key=p.account_key AND a.target_id=t.target_id)
         AND NOT EXISTS(SELECT 1 FROM fixture_gap g WHERE g.account_key=p.account_key AND g.task_id=p.task_id AND g.seconds>3600))",[now],|r|r.get(0))?)
@@ -186,7 +188,9 @@ impl Runtime {
             v
         };
         let work = !i.idle || self.fixture_has_request(e, now)?;
-        let quota = i.quota(now, minute, work);
+        self.poll_fixture_quota(e, now, i, crate::quota::Reason::Timer)?;
+        let sample = self.fresh_quota(e, now)?;
+        let quota = self.quota_observation(e, now, minute, work, i.countdown)?;
         let guard = self.guard_check(e, quota, None)?;
         let observe = |p: &Plan| {
             let w = if p.kind == "week" {
@@ -194,30 +198,10 @@ impl Runtime {
             } else {
                 Window::FiveHours
             };
-            let reset = match p.cycle {
-                Some(c) if i.online && i.fresh && cycle(now, w) == c => ResetProof::Same {
-                    window: w,
-                    cycle: c,
-                    expected: next(now, w),
-                },
-                Some(c)
-                    if i.online
-                        && i.fresh
-                        && cycle(now, w) > c
-                        && i64::try_from(c)
-                            .ok()
-                            .and_then(|c| c.checked_add(1))
-                            .and_then(|c| c.checked_mul(span(w)))
-                            == Some(p.due) =>
-                {
-                    ResetProof::Advanced {
-                        window: w,
-                        from: c,
-                        at: p.due,
-                    }
-                }
-                _ => ResetProof::Unknown,
-            };
+            let reset = p
+                .cycle
+                .and_then(|c| sample.map(|s| s.proof(w, c)))
+                .unwrap_or(ResetProof::Unknown);
             State {
                 environment_ready: i.online,
                 manual_pause: failed.contains(&p.id),
@@ -246,8 +230,14 @@ impl Runtime {
             .map(|a| a.task)
             .collect::<HashSet<_>>();
         for (p, d) in review {
+            if d == Decision::WaitQuota && guard.exhausted {
+                self.store.db.execute("UPDATE task_quota SET held=1 WHERE account_key=? AND task_id=? AND review=1 AND held=0",params![key,p.id])?;
+            }
+            let held:bool=self.store.db.query_row("SELECT EXISTS(SELECT 1 FROM task_quota WHERE account_key=? AND task_id=? AND held=1)",params![key,p.id],|r|r.get(0))?;
             let mut label = if pending.contains(&p.id) {
                 "Unknown".into()
+            } else if held {
+                "QuotaReview".into()
             } else if failed.contains(&p.id) {
                 "Failed".into()
             } else {
@@ -256,7 +246,7 @@ impl Runtime {
                     _ => format!("{d:?}"),
                 }
             };
-            if !took && matches!(d, Decision::Eligible(_)) && !guard.pause_new {
+            if !took && !held && matches!(d, Decision::Eligible(_)) && !guard.pause_new {
                 // The synthetic transport is synchronous under the host's actor lock. Pin exact
                 // task version before the only submit call. No external side effects or real target.
                 let a = self.reserve(e, &p.id, &p.target, p.version)?;
@@ -295,8 +285,9 @@ impl Runtime {
         }
         Ok(Report {
             now,
-            five_reset: next(now, Window::FiveHours),
-            week_reset: next(now, Window::Week),
+            quota: self.quota_view(e, now)?,
+            five_reset: sample.map(|s| s.five.reset).unwrap_or(0),
+            week_reset: sample.map(|s| s.week.reset).unwrap_or(0),
             rows,
             guard,
             submitted,

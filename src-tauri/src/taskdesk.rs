@@ -30,6 +30,7 @@ pub struct Editor {
 pub enum Action {
     Copy { new_id: String },
     RetryFailed,
+    ResumeQuota,
     ConfirmMissed,
     Now,
     Received { attempt: String },
@@ -44,6 +45,16 @@ fn one(n: usize) -> Result<()> {
 }
 impl Runtime {
     pub fn save_fixture_task(&mut self, e: &Epoch, d: Editor, now: i64, fresh: bool) -> Result<()> {
+        self.save_fixture_policy(e, d, now, fresh, None)
+    }
+    pub fn save_fixture_policy(
+        &mut self,
+        e: &Epoch,
+        d: Editor,
+        now: i64,
+        fresh: bool,
+        review: Option<bool>,
+    ) -> Result<()> {
         let k = self.authorize(e)?.to_owned();
         if k != "fixture-only" {
             return Err(Error::NotReady);
@@ -86,6 +97,9 @@ impl Runtime {
                 )
                 .map_err(|_| Error::Conflict)?)?;
         }
+        if let Some(review) = review {
+            tx.execute("INSERT INTO task_quota(account_key,task_id,review) VALUES(?,?,?) ON CONFLICT(account_key,task_id) DO UPDATE SET review=excluded.review",params![k,d.id,review])?;
+        }
         if let Some((kind, due, cycle)) = parts {
             tx.execute("INSERT INTO plans(account_key,task_id,kind,due,cycle,enqueue) VALUES(?,?,?,?,?,?) ON CONFLICT(account_key,task_id) DO UPDATE SET kind=excluded.kind,due=excluded.due,cycle=excluded.cycle,enqueue=excluded.enqueue",params![k,d.id,kind,due,cycle,d.queued])?;
         } else if matches!(d.when, When::Keep) {
@@ -122,6 +136,13 @@ impl Runtime {
     ) -> Result<()> {
         let k = self.authorize(e)?.to_owned();
         if k != "fixture-only" {
+            return Err(Error::NotReady);
+        }
+        if matches!(a, Action::ResumeQuota)
+            && !self
+                .fresh_quota(e, now)?
+                .is_some_and(|s| s.five.remaining > 0. && s.week.remaining > 0.)
+        {
             return Err(Error::NotReady);
         }
         let tx = self
@@ -169,9 +190,18 @@ impl Runtime {
                 true
             }
             _ if pending.is_some() => return Err(Error::Conflict),
+            Action::ResumeQuota if !failed => {
+                one(tx.execute(
+                    "UPDATE task_quota SET held=0 WHERE account_key=? AND task_id=? AND held=1",
+                    params![k, id],
+                )?)?;
+                one(tx.execute("UPDATE tasks SET version=version+1 WHERE account_key=? AND task_id=? AND version=?",params![k,id,v])?)?;
+                false
+            }
             Action::Copy { new_id } => {
                 validate(&new_id, 256)?;
                 one(tx.execute("INSERT INTO tasks(account_key,task_id,target_id,body) SELECT account_key,?,target_id,body FROM tasks WHERE account_key=? AND task_id=? AND version=?",params![new_id,k,id,v]).map_err(|_|Error::Conflict)?)?;
+                tx.execute("INSERT INTO task_quota(account_key,task_id,review) SELECT account_key,?,review FROM task_quota WHERE account_key=? AND task_id=?",params![new_id,k,id])?;
                 false
             }
             Action::RetryFailed if failed => {

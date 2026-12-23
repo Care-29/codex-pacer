@@ -47,8 +47,8 @@ pub fn clear() {
         PacerShowGauge(Gauge::default());
     }
 }
-pub fn report(h: &Host, r: &Report, plans: &[Plan]) {
-    let valid = h.config.online && h.config.fresh && !r.guard.stale;
+pub fn report(_h: &Host, r: &Report, plans: &[Plan]) {
+    let valid = r.quota.usable;
     let manual = |s: &str| {
         matches!(
             s,
@@ -65,14 +65,19 @@ pub fn report(h: &Host, r: &Report, plans: &[Plan]) {
         wait: plans.len().min(i32::MAX as usize) as i32,
         attention: r.rows.iter().any(|x| manual(&x.state)).into(),
         guard: r.guard.pause_new.into(),
-        five: if valid { h.config.five } else { -1. },
-        week: if valid { h.config.week } else { -1. },
-        updated: if valid { r.now } else { 0 },
+        five: r.quota.five.unwrap_or(-1.),
+        week: r.quota.week.unwrap_or(-1.),
+        updated: r.quota.sampled_at.unwrap_or(0),
         freset: if valid { r.five_reset } else { 0 },
         wreset: if valid { r.week_reset } else { 0 },
         next: plans
             .iter()
-            .filter(|p| !p.paused)
+            .filter(|p| {
+                !p.paused
+                    && r.rows
+                        .iter()
+                        .any(|row| row.id == p.id && super::power::automatic(&row.state))
+            })
             .map(|p| p.due)
             .min()
             .unwrap_or(0),

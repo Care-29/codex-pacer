@@ -11,7 +11,7 @@ mod guarddesk;
 mod saved_lock;
 use guarddesk::{
     fixture_enable_notifications, fixture_guard_reply, fixture_set_inputs, fixture_set_rules,
-    fixture_settings,
+    fixture_settings, quota_recovery, refresh_quota,
 };
 #[cfg(target_os = "macos")]
 mod lifecycle;
@@ -308,6 +308,8 @@ fn main() {
             pause_plan,
             smoke_enabled,
             finish_smoke,
+            refresh_quota,
+            quota_recovery,
             fixture_report,
             save_editor,
             task_action,

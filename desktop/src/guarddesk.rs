@@ -74,6 +74,7 @@ pub fn fixture_set_inputs(
     let r = core.0.lock().map_err(|_| "unavailable")?;
     r.save_fixture_config(&epoch, &inputs).map_err(code)?;
     h.config = inputs;
+    crate::power::signal().poke();
     Ok(())
 }
 #[derive(serde::Deserialize)]
@@ -97,11 +98,17 @@ pub fn fixture_guard_reply(
     r.require_fixture(&epoch).map_err(code)?;
     let n = now();
     h.check(&epoch)?;
-    let obs = h.config.quota(
-        n,
-        minute(n).ok_or("invalid_clock")?,
-        !h.config.idle || r.fixture_has_request(&epoch, n).map_err(code)?,
-    );
+    r.poll_fixture_quota(&epoch, n, &h.config, codex_pacer_core::quota::Reason::Timer)
+        .map_err(code)?;
+    let obs = r
+        .quota_observation(
+            &epoch,
+            n,
+            minute(n).ok_or("invalid_clock")?,
+            !h.config.idle || r.fixture_has_request(&epoch, n).map_err(code)?,
+            h.config.countdown,
+        )
+        .map_err(code)?;
     let reply = match choice {
         Choice::Allow => Response::Allow,
         Choice::Window => Response::AllowWindow,
@@ -139,6 +146,40 @@ pub fn fixture_enable_notifications(
     } else {
         unsafe { PacerNotificationAccess(1, status) }
     }
+    Ok(())
+}
+#[tauri::command]
+pub fn refresh_quota(
+    core: State<'_, Core>,
+    host: State<'_, Service>,
+    epoch: Epoch,
+) -> Result<(), &'static str> {
+    let h = host.0.lock().map_err(|_| "unavailable")?;
+    h.check(&epoch)?;
+    let mut r = core.0.lock().map_err(|_| "unavailable")?;
+    let n = now();
+    r.poll_fixture_quota(
+        &epoch,
+        n,
+        &h.config,
+        codex_pacer_core::quota::Reason::Manual,
+    )
+    .map_err(code)?;
+    crate::power::signal().poke();
+    if r.fresh_quota(&epoch, n).map_err(code)?.is_none() {
+        return Err("quota_unavailable");
+    }
+    Ok(())
+}
+#[tauri::command]
+pub fn quota_recovery(
+    core: State<'_, Core>,
+    epoch: Epoch,
+    manual: bool,
+) -> Result<(), &'static str> {
+    let mut r = core.0.lock().map_err(|_| "unavailable")?;
+    r.set_quota_recovery(&epoch, manual).map_err(code)?;
+    crate::power::signal().poke();
     Ok(())
 }
 fn action(r: &[Rule], k: &Key) -> Option<Action> {
