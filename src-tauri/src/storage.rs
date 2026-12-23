@@ -124,6 +124,10 @@ impl Store {
             tx.execute_batch(include_str!("../sql/0007_native_pref.sql"))?;
         }
         tx.prepare("SELECT ask_again FROM native_work_pref LIMIT 0")?;
+        tx.execute_batch("CREATE TABLE IF NOT EXISTS desktop_wait(
+           account_key TEXT NOT NULL, task_id TEXT NOT NULL, checked INTEGER NOT NULL, missed INTEGER NOT NULL,
+           PRIMARY KEY(account_key,task_id), FOREIGN KEY(account_key,task_id) REFERENCES tasks ON DELETE CASCADE
+        ) WITHOUT ROWID;")?;
         tx.commit()?;
         Ok(Self { db })
     }

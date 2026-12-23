@@ -133,7 +133,7 @@ pub fn decode(origin: Origin<'_>, wire: &Value, at: i64) -> Result<Sample> {
 }
 
 /// Display-only data has no cycles, binding, or path into the refresh coordinator.
-#[derive(Serialize)]
+#[derive(Serialize, Clone, Copy)]
 pub struct Diagnostic {
     pub at: i64,
     pub five: f64,
