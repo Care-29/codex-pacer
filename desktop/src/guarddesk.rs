@@ -27,6 +27,7 @@ pub struct Settings {
     inputs: Inputs,
     permission: i32,
     notice: Option<String>,
+    last_block: Option<String>,
 }
 #[tauri::command]
 pub fn fixture_settings(
@@ -45,7 +46,21 @@ pub fn fixture_settings(
         inputs: h.config.clone(),
         permission: PERMISSION.load(Ordering::Relaxed),
         notice: h.notice.clone(),
+        last_block: h.last_block.clone(),
     })
+}
+#[tauri::command]
+pub fn inspect_rules(
+    core: State<'_, Core>,
+    epoch: Epoch,
+    rules: Vec<Rule>,
+) -> Result<Option<codex_pacer_core::guard::Overlap>, &'static str> {
+    core.0
+        .lock()
+        .map_err(|_| "unavailable")?
+        .require_fixture(&epoch)
+        .map_err(code)?;
+    codex_pacer_core::guard::Policy::overlap(&rules).map_err(code)
 }
 #[tauri::command]
 pub fn fixture_set_rules(

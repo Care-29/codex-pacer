@@ -17,7 +17,7 @@ function App(){
  const [s,set]=useState<Snapshot|null>(null),[ps,plans]=useState<Plan[]>([]),[rep,report]=useState<Report|null>(null),[demo,mode]=useState(false);
  const [receipt,setReceipt]=useState('');const seen=useRef(''),receiptTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
  useEffect(()=>()=>clearTimeout(receiptTimer.current),[]);
- useEffect(()=>{if(!rep?.delivered.length)return;const key=rep.now+':'+rep.delivered.join(',');if(seen.current===key)return;seen.current=key;setReceipt('已确认模拟送达 '+rep.delivered.length+' 条；已清除对应正文。');clearTimeout(receiptTimer.current);receiptTimer.current=setTimeout(()=>setReceipt(''),4000)},[rep]);
+ useEffect(()=>{if(!rep?.delivered.length)return;const key=rep.now+':'+rep.delivered.join(',');if(seen.current===key)return;seen.current=key;setReceipt(rep.receipts.map(x=>'已确认模拟送达 · '+(x.execution==='Started'?'有开始执行证据':x.execution==='NotStarted'?'回执时尚未开始':'是否开始执行未知')).join('；')+'。已清除对应正文。');clearTimeout(receiptTimer.current);receiptTimer.current=setTimeout(()=>setReceipt(''),4000)},[rep]);
  const [settings,setSettings]=useState<Settings|null>(null);
  const [note,say]=useState(''),[busy,work]=useState(false),[rev,refresh]=useState(0),once=useRef(false);
  const run=async(f:()=>Promise<void>)=>{if(busy)return;work(true);try{await f();say('已更新。');refresh(n=>n+1)}catch(e){say(String(e)==='overlap_or_changed'?'保存失败：规则时段重叠，或规则已被其他窗口修改。':'操作未完成（'+String(e)+'）。请核对当前状态。')}finally{work(false)}};
@@ -32,6 +32,6 @@ function App(){
  {idle&&<label><input type="checkbox" checked={idle.enabled} onChange={e=>{const v=e.target.checked;run(()=>powerApi.set(v))}}/>仅在任务可自动推进时防止空闲休眠 · {idle.unavailable?"系统无法防止休眠":idle.held?"生效中":"未持有"}</label>}
  <button onClick={()=>refresh(n=>n+1)}>刷新</button><p role="status">{note} {receipt}</p>
  {demo&&s?.mode==='Ready'&&settings&&<GuardDesk key={'g'+s.epoch} epoch={s.epoch} s={settings} r={rep} run={run}/>}
- {demo&&s?.mode==='Ready'&&<Tasks key={s.epoch} s={s} plans={ps} report={rep} run={run} disabled={busy}/>}</main>
+ {demo&&s?.mode==='Ready'&&<Tasks key={s.epoch} s={s} plans={ps} report={rep} rules={settings?.rules??[]} run={run} disabled={busy}/>}</main>
 }
 createRoot(document.getElementById('root')!).render(<App/>);

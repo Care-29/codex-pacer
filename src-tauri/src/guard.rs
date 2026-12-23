@@ -32,8 +32,16 @@ pub struct Policy {
     rules: Vec<Rule>,
     minutes: Vec<Option<usize>>,
 }
+#[derive(serde::Serialize, Debug, PartialEq, Eq)]
+pub struct Overlap {
+    pub first: usize,
+    pub second: usize,
+    pub day: usize,
+    pub start: usize,
+    pub end: usize,
+}
 impl Policy {
-    pub fn new(rules: Vec<Rule>) -> Result<Self> {
+    fn layout(rules: &[Rule]) -> Result<(Vec<Option<usize>>, Option<Overlap>)> {
         let mut minutes = vec![None; 7 * 1440];
         let mut revisions = HashSet::new();
         for (index, rule) in rules.iter().enumerate() {
@@ -69,11 +77,36 @@ impl Policy {
                 }
                 for i in 0..span {
                     let idx = (day * 1440 + start + i) % minutes.len();
-                    if minutes[idx].replace(index).is_some() {
-                        return Err(Error::Conflict);
+                    if let Some(first) = minutes[idx] {
+                        let start = idx % 1440;
+                        let limit = (span - i).min(1440 - start);
+                        let duration = (0..limit)
+                            .take_while(|n| minutes[idx + *n] == Some(first))
+                            .count();
+                        return Ok((
+                            vec![],
+                            Some(Overlap {
+                                first,
+                                second: index,
+                                day: idx / 1440,
+                                start,
+                                end: start + duration,
+                            }),
+                        ));
                     }
+                    minutes[idx] = Some(index);
                 }
             }
+        }
+        Ok((minutes, None))
+    }
+    pub fn overlap(rules: &[Rule]) -> Result<Option<Overlap>> {
+        Ok(Self::layout(rules)?.1)
+    }
+    pub fn new(rules: Vec<Rule>) -> Result<Self> {
+        let (minutes, overlap) = Self::layout(&rules)?;
+        if overlap.is_some() {
+            return Err(Error::Conflict);
         }
         Ok(Self { rules, minutes })
     }
@@ -99,6 +132,8 @@ pub enum Response {
 }
 #[derive(serde::Serialize, Clone, Debug, PartialEq, Eq)]
 pub struct Outcome {
+    pub current_rule: Option<u64>,
+    pub blocking_keys: Vec<Key>,
     pub pause_new: bool,
     pub stopped: bool,
     pub stale: bool,
@@ -157,6 +192,11 @@ impl Guard {
         countdown_secs: u32,
     ) -> Outcome {
         let mut out = Outcome {
+            current_rule: policy
+                .minutes
+                .get(minute_of_week)
+                .and_then(|i| i.map(|idx| policy.rules[idx].revision)),
+            blocking_keys: vec![],
             pause_new: false,
             stopped: false,
             stale: false,
@@ -227,6 +267,7 @@ impl Guard {
         for (key, action, _) in hits {
             out.active.push(key);
             if action >= Action::Countdown {
+                out.blocking_keys.push(key);
                 out.pause_new = true;
             }
             if action == Action::Stop {

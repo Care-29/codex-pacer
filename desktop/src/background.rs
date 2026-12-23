@@ -13,6 +13,7 @@ pub struct Host {
     pub latest: Option<Report>,
     pub error: bool,
     pub notice: Option<String>,
+    pub last_block: Option<String>,
     pub deferred: Vec<codex_pacer_core::guard::Key>,
 }
 impl Host {
@@ -92,6 +93,39 @@ pub fn start(app: tauri::AppHandle, epoch: Epoch, bg_smoke: bool) {
                             crate::capsule::report(&h, &report, &plans);
                         } else {
                             crate::capsule::clear();
+                        }
+                        if report.affected_targets > 0 {
+                            let mut windows = vec![];
+                            for k in &report.guard.blocking_keys {
+                                let w = if k.window == codex_pacer_core::scheduler::Window::Week {
+                                    "周额度"
+                                } else {
+                                    "5 小时额度"
+                                };
+                                if !windows.contains(&w) {
+                                    windows.push(w);
+                                }
+                            }
+                            h.last_block = Some(format!(
+                                "{}保护限制了 {} 个待发目标",
+                                windows.join("、"),
+                                report.affected_targets
+                            ));
+                        } else if report
+                            .rows
+                            .iter()
+                            .any(|r| r.state == "WaitQuota" || r.state == "QuotaReview")
+                        {
+                            h.last_block = Some(
+                                if report.guard.stale {
+                                    "额度数据失效"
+                                } else if report.guard.exhausted {
+                                    "额度耗尽"
+                                } else {
+                                    "任务等待人工恢复"
+                                }
+                                .into(),
+                            );
                         }
                         h.error = false;
                         h.latest = Some(report);

@@ -11,6 +11,8 @@ use std::collections::{HashMap, HashSet};
 #[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq)]
 pub enum Reply {
     Accepted,
+    AcceptedStarted,
+    AcceptedQueued,
     LostAck,
     Unknown,
     Rejected,
@@ -88,13 +90,29 @@ impl Clock for At {
         self.0
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Execution {
+    Started,
+    NotStarted,
+    Unknown,
+}
+#[derive(Serialize, Clone)]
+pub struct Receipt {
+    pub id: String,
+    pub execution: Execution,
+}
 #[derive(Serialize, Clone)]
 pub struct Row {
+    pub causes: Vec<&'static str>,
+    pub blocking_keys: Vec<crate::guard::Key>,
+    pub recovery_estimate: Option<i64>,
     pub id: String,
     pub state: String,
 }
 #[derive(Serialize, Clone)]
 pub struct Report {
+    pub affected_targets: usize,
+    pub receipts: Vec<Receipt>,
     pub quota: crate::quota::View,
     pub now: i64,
     pub five_reset: i64,
@@ -162,6 +180,8 @@ impl Runtime {
         }
         let gaps = self.gaps(&key, now, i.online)?;
         let mut delivered = vec![];
+        let mut receipts = vec![];
+        let mut affected = HashSet::new();
         let mut submitted = None;
         // Reopening Pacer or reconnecting can consume affirmative proof, never invoke submit again.
         if i.online {
@@ -170,6 +190,10 @@ impl Runtime {
                 if let Some(accepted) = proof {
                     if accepted {
                         self.received(e, &a)?;
+                        receipts.push(Receipt {
+                            id: a.task.clone(),
+                            execution: Execution::Unknown,
+                        });
                         delivered.push(a.task)
                     } else {
                         self.fixture_reject(&key, &a)?;
@@ -223,6 +247,12 @@ impl Runtime {
         let review = self.review(e, &At(now), observe)?;
         let mut rows = vec![];
         let mut took = false;
+        let unresolved_targets = self
+            .snapshot()?
+            .unresolved
+            .into_iter()
+            .map(|a| a.target)
+            .collect::<HashSet<_>>();
         let pending = self
             .snapshot()?
             .unresolved
@@ -246,6 +276,75 @@ impl Runtime {
                     _ => format!("{d:?}"),
                 }
             };
+            // Presentation retains independent conditions; it never feeds claims,
+            // waivers, retries or interruption back into the scheduling decision.
+            let mut causes = vec![];
+            let mut estimate = None;
+            if !i.online {
+                causes.push("Offline");
+            }
+            if p.paused {
+                causes.push("ManualPause");
+            }
+            if held {
+                causes.push("QuotaReview");
+            }
+            if pending.contains(&p.id) {
+                causes.push("UnknownReceipt")
+            } else if unresolved_targets.contains(&p.target) {
+                causes.push("TargetReceiptPending")
+            }
+            if failed.contains(&p.id) {
+                causes.push("ExplicitRejection");
+            }
+            if crate::directory::fixture_target(&p.target).is_none() {
+                causes.push("UnknownTarget");
+            }
+            if p.due <= now {
+                if !i.idle && !p.queued && i.online {
+                    causes.push("Busy");
+                }
+                if guard.stale {
+                    causes.push("StaleQuota");
+                }
+                if let Some(s) = sample {
+                    for (w, b) in [("FiveEmpty", s.five), ("WeekEmpty", s.week)] {
+                        if b.remaining <= 0. {
+                            causes.push(w);
+                            estimate = Some(estimate.map_or(b.reset, |v: i64| v.max(b.reset)));
+                        }
+                    }
+                }
+                if !guard.blocking_keys.is_empty() {
+                    causes.push("RuleGuard");
+                }
+                if d == Decision::ConfirmReset {
+                    causes.push("ResetUnproven");
+                }
+                if gaps.get(&p.id).is_some_and(|n| *n > 3600) {
+                    causes.push("Missed");
+                }
+                if d == Decision::WaitForEarlier {
+                    causes.push("Earlier");
+                }
+            }
+            let blocking_keys = if causes.contains(&"RuleGuard") {
+                guard.blocking_keys.clone()
+            } else {
+                vec![]
+            };
+            if !blocking_keys.is_empty()
+                && !p.paused
+                && !held
+                && !pending.contains(&p.id)
+                && !unresolved_targets.contains(&p.target)
+                && !failed.contains(&p.id)
+                && !causes
+                    .iter()
+                    .any(|c| matches!(*c, "UnknownTarget" | "Missed" | "ResetUnproven" | "Offline"))
+            {
+                affected.insert(p.target.clone());
+            }
             if !took && !held && matches!(d, Decision::Eligible(_)) && !guard.pause_new {
                 // The synthetic transport is synchronous under the host's actor lock. Pin exact
                 // task version before the only submit call. No external side effects or real target.
@@ -266,24 +365,42 @@ impl Runtime {
                     )?;
                 }
                 match i.reply {
-                    Reply::Accepted => {
+                    Reply::Accepted | Reply::AcceptedStarted | Reply::AcceptedQueued => {
+                        let execution = match i.reply {
+                            Reply::AcceptedStarted => Execution::Started,
+                            Reply::AcceptedQueued => Execution::NotStarted,
+                            _ => Execution::Unknown,
+                        };
+                        receipts.push(Receipt {
+                            id: p.id.clone(),
+                            execution,
+                        });
                         self.received(e, &a)?;
                         delivered.push(p.id.clone());
                         label = "Delivered".into()
                     }
                     Reply::Rejected => {
                         self.fixture_reject(&key, &a)?;
+                        causes.push("ExplicitRejection");
                         label = "Failed".into()
                     }
-                    _ => label = "Unknown".into(),
+                    _ => {
+                        causes.push("UnknownReceipt");
+                        label = "Unknown".into()
+                    }
                 }
             }
             rows.push(Row {
                 id: p.id,
                 state: label,
+                causes,
+                blocking_keys,
+                recovery_estimate: estimate,
             });
         }
         Ok(Report {
+            affected_targets: affected.len(),
+            receipts,
             now,
             quota: self.quota_view(e, now)?,
             five_reset: sample.map(|s| s.five.reset).unwrap_or(0),

@@ -11,7 +11,7 @@ mod guarddesk;
 mod saved_lock;
 use guarddesk::{
     fixture_enable_notifications, fixture_guard_reply, fixture_set_inputs, fixture_set_rules,
-    fixture_settings, quota_recovery, refresh_quota,
+    fixture_settings, inspect_rules, quota_recovery, refresh_quota,
 };
 #[cfg(target_os = "macos")]
 mod lifecycle;
@@ -23,6 +23,12 @@ struct Smoke(bool);
 #[tauri::command]
 fn smoke_enabled(smoke: State<'_, Smoke>) -> bool {
     smoke.0
+}
+#[tauri::command]
+fn smoke_mark(smoke: State<'_, Smoke>, stage: u8) {
+    if smoke.0 {
+        eprintln!("fixture UI checkpoint {stage}");
+    }
 }
 #[tauri::command]
 fn finish_smoke(
@@ -318,10 +324,12 @@ fn main() {
             get_plans,
             schedule,
             pause_plan,
+            smoke_mark,
             smoke_enabled,
             finish_smoke,
             refresh_quota,
             quota_recovery,
+            inspect_rules,
             fixture_directory,
             fixture_report,
             save_editor,

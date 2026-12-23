@@ -6,13 +6,14 @@ import {api,plansApi,powerApi} from './ipc';
 const nap=(n:number)=>new Promise(r=>setTimeout(r,n));
 async function until(fn:()=>Promise<boolean>){for(let i=0;i<75;i++){if(await fn())return;await nap(100)}throw Error('fixture timeout')}
 export async function smoke(ep:string){
+ const mark=(stage:number)=>invoke("smoke_mark",{stage});await mark(0);
  if(!document.querySelector('textarea')||!document.querySelector('[aria-label="额度保护"]'))throw Error('editor or guard UI missing');
  // Exercise React event handlers in the real embedded WKWebView before the IPC stress path.
  const button=(s:string)=>Array.from(document.querySelectorAll('button')).find(b=>b.textContent===s);
  for(const mode of [0,2,1]){await invoke('set_capsule_prefs',{value:mode});if(await invoke('capsule_prefs')!==mode)throw Error('capsule mode');}await until(()=>invoke<boolean>('capsule_smoke'));
- const openSummary=Array.from(document.querySelectorAll('summary')).find(el=>el.textContent?.startsWith('保护规则'));if(!openSummary)throw Error();openSummary.click();
- button('编辑规则')?.click();await until(async()=>!!button('新增规则'));button('新增规则')!.click();await until(async()=>!!button('移除规则'));button('保存全部规则')!.click();await until(async()=>(await guards.read(ep)).rules.length===1);
- const area=document.querySelector('textarea')!,selector=Array.from(document.querySelectorAll('select')).find(el=>Array.from(el.options).some(opt=>opt.value==='draft'));if(!selector)throw Error();
+ await mark(1);const openSummary=Array.from(document.querySelectorAll('summary')).find(el=>el.textContent?.startsWith('保护规则'));if(!openSummary)throw Error();openSummary.click();
+ button('编辑规则')?.click();await until(async()=>!!button('新增规则'));button('新增规则')!.click();await until(async()=>!!button('移除规则')&&!!button('保存全部规则')&&!button('保存全部规则')!.disabled);button('新增规则')!.click();await until(async()=>document.body.textContent?.includes('规则 1 与规则 2 重叠')===true&&!!button('保存全部规则')!.disabled);Array.from(document.querySelectorAll('button')).filter(b=>b.textContent==='移除规则').at(-1)!.click();await until(async()=>!button('保存全部规则')!.disabled);button('保存全部规则')!.click();await until(async()=>(await guards.read(ep)).rules.length===1);
+ await mark(2);const area=document.querySelector('textarea')!,selector=Array.from(document.querySelectorAll('select')).find(el=>Array.from(el.options).some(opt=>opt.value==='draft'));if(!selector)throw Error();
  const pick=document.querySelector<HTMLSelectElement>('select[aria-label="固定目标"]')!;await until(async()=>pick.querySelectorAll('optgroup').length===2);
  if(pick.value!==''||new Set(Array.from(pick.options).filter(o=>o.textContent?.includes('方案复核')).map(o=>o.value)).size<3)throw Error('directory fallback or disambiguation');
  pick.value='fixture-thread-03';pick.dispatchEvent(new Event('change',{bubbles:true}));
@@ -22,22 +23,23 @@ export async function smoke(ep:string){
  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(area,'widget smoke draft');area.dispatchEvent(new Event('input',{bubbles:true}));
  await until(async()=>!!button('保存草稿')&&!button('保存草稿')!.disabled);area.blur();window.dispatchEvent(new CustomEvent('pacer-new-draft',{detail:true}));await until(async()=>area.value==='widget smoke draft');button('保存草稿')!.click();await until(async()=>!!button('确认保存'));const preview=document.querySelector('[aria-label="保存前确认"]');if(!preview?.textContent?.includes('商品调研 / 方案复核 · 03')||!preview.textContent.includes('widget smoke draft')||(await api.snapshot()).tasks.some(t=>t.preview==='widget smoke draft'))throw Error('premature save');
  button('确认保存')!.click();await until(async()=>(await api.snapshot()).tasks.some(x=>x.preview==='widget smoke draft'));
- const widget=(await api.snapshot()).tasks.find(x=>x.preview==='widget smoke draft')!;if(widget.target!=='fixture-thread-03')throw Error('retargeted');await api.remove(ep,widget);
+ await mark(3);const widget=(await api.snapshot()).tasks.find(x=>x.preview==='widget smoke draft')!;if(widget.target!=='fixture-thread-03')throw Error('retargeted');await api.remove(ep,widget);
  await fixture.save(ep,'smoke-synthetic',null,'演示对话-A','synthetic',{kind:'after',seconds:60},false);
  await until(async()=>(await powerApi.read()).held);await powerApi.set(false);if((await powerApi.read()).held)throw Error('idle assertion not released');await powerApi.set(true);
  const t=(await api.snapshot()).tasks.find(t=>t.id==='smoke-synthetic');if(!t)throw Error();
  await fixture.action(ep,t,{kind:'copy',new_id:'smoke-copy'});await plansApi.pause(ep,t,true);
  if(!(await plansApi.list(ep)).some(p=>p.id===t.id&&p.paused))throw Error();
- let settings=await guards.read(ep);await guards.notify(ep);if((await guards.read(ep)).permission!==2)throw Error('denial fallback missing');
+ await mark(4);let settings=await guards.read(ep);await guards.notify(ep);if((await guards.read(ep)).permission!==2)throw Error('denial fallback missing');
  const rule:Rule={revision:1,days:127,all_day:true,start:0,end:0,levels:[{id:1,window:'FiveHours',action:'Countdown',threshold:20},{id:2,window:'Week',action:'Notify',threshold:20}]};
  const version=await guards.setRules(ep,settings.version,[rule]);
  await guards.setInputs(ep,{...settings.inputs,five:10,week:10,countdown:1});await fixture.save(ep,'protected',null,'演示对话-B','synthetic',{kind:'after',seconds:0},false);
- await until(async()=>!!(await fixture.report(ep))?.guard.stopped);
+ await mark(5);await until(async()=>!!(await fixture.report(ep))?.guard.stopped);
  const active=(await fixture.report(ep))!.guard.active,week=active.find(k=>k.window==='Week')!,five=active.find(k=>k.window==='FiveHours')!;
+ await mark(6);await until(async()=>document.querySelector('[aria-label="当前保护"]')?.textContent?.includes('1 个')===true);
  if(!five||!week||!(await guards.read(ep)).notice||!(await api.snapshot()).tasks.some(t=>t.id==='protected'))throw Error('block or panel fallback missing');
  await guards.reply(ep,version,week,'Snooze');await guards.reply(ep,version,five,'Allow');
  await until(async()=>!(await api.snapshot()).tasks.some(t=>t.id==='protected'));
- // Test that the real window IPC controls cannot implicitly release stale or exhausted usage.
+ await mark(7); // Test that the real window IPC controls cannot implicitly release stale or exhausted usage.
  await guards.recovery(ep,true);await guards.setInputs(ep,{...settings.inputs,fresh:false});
  await until(async()=>!!(await fixture.report(ep))?.quota.needs_manual);
  await guards.setInputs(ep,{...settings.inputs,week:0});await until(async()=>!!(await fixture.report(ep))?.quota.needs_manual);await guards.refresh(ep);

@@ -2,10 +2,12 @@ import {useState,useEffect,useLayoutEffect} from 'react';
 import {editorMemory,empty,type Draft} from './editorMemory';
 import {listDirectory,name,type Conversation} from './directory';
 import {api,plansApi,type Snapshot,type Task,type Plan} from './ipc';
+import {type Rule} from './guards';
 import {fixture,type Report,type When} from './fixture';
 const status:Record<string,string>={QuotaReview:'额度耗尽后暂停 · 需手动恢复',Unknown:'送达待确认',Failed:'已明确拒收',ConfirmMissed:'已过期 · 需确认',ConfirmReset:'重置时间待确认',Reconcile:'同一对话有待核对任务',RefreshReset:'等待重置证据',NotDue:'已安排',Ready:'已到期',Paused:'已暂停',WaitForIdle:'等待对话空闲',WaitForEarlier:'等待同一对话中更早的任务',WaitQuota:'等待额度',WaitGuard:'受保护规则暂停',WaitEnvironment:'等待重新连接',TargetUnverified:'目标待核实',Delivered:'模拟已送达'};
-type Props={s:Snapshot;plans:Plan[];report:Report|null;run:(f:()=>Promise<void>)=>void;disabled:boolean};
-export function Tasks({s,plans,report,run,disabled}:Props){
+const causes:Record<string,string>={Offline:"环境离线",ManualPause:"已手动暂停",QuotaReview:"额度恢复后需人工确认",UnknownReceipt:"接收结果未知，请先核对原对话",TargetReceiptPending:"同一目标另有待核对回执",ExplicitRejection:"模拟接收方明确拒绝入队，未接收",UnknownTarget:"无法核实固定目标，请重新选择",Busy:"对话忙碌，恢复时间未知",StaleQuota:"额度数据失效",FiveEmpty:"5 小时额度耗尽",WeekEmpty:"周额度耗尽",RuleGuard:"保护规则阻断",ResetUnproven:"重置未获证实",Missed:"环境中断超过 1 小时",Earlier:"同一目标有更早任务"};
+type Props={rules:Rule[];s:Snapshot;plans:Plan[];report:Report|null;run:(f:()=>Promise<void>)=>void;disabled:boolean};
+export function Tasks({s,plans,report,run,disabled,rules}:Props){
  const [d,setD]=useState<Draft>(()=>editorMemory.enter(s.epoch));
  const patch=(v:Partial<Draft>)=>setD(old=>({...old,...v}));useLayoutEffect(()=>{editorMemory.put(s.epoch,d)},[s.epoch,d]);
  const [dir,setDir]=useState<Conversation[]>([]),[msg,notify]=useState('');
@@ -39,9 +41,9 @@ export function Tasks({s,plans,report,run,disabled}:Props){
  <button disabled={!body.trim()||!chosen} onClick={prepare}>{kind==='draft'?'保存草稿':'保存安排'}</button>{(id||body)&&<button onClick={clear}>放弃编辑</button>}</fieldset>
  {check&&<aside aria-label="保存前确认"><h3>请核对这条任务</h3><p>固定目标：{chosen?name(chosen):'待核实'}</p><p>触发：{check.summary}</p><pre className="preview-body">{body}</pre><button disabled={disabled||!chosen} onClick={save}>确认保存</button><button disabled={disabled} onClick={()=>review(null)}>返回编辑</button></aside>}
  {msg&&<p role="status">{msg}</p>}
- <h3>待处理任务 · {s.tasks.length}</h3><ul>{s.tasks.map(t=>{const p=plans.find(x=>x.id===t.id),a=s.unresolved.find(x=>x.task===t.id),r=report?.rows.find(x=>x.id===t.id)?.state;
+ <h3>待处理任务 · {s.tasks.length}</h3><ul>{s.tasks.map(t=>{const p=plans.find(x=>x.id===t.id),a=s.unresolved.find(x=>x.task===t.id),row=report?.rows.find(x=>x.id===t.id),r=row?.state;
  const state=a?'Unknown':r==='Unknown'?'Ready':p?.paused?'Paused':r;const act=(kind:string)=>run(()=>fixture.action(s.epoch,t,{kind,...(kind==='copy'?{new_id:crypto.randomUUID()}:{} )}));
- return <li key={t.id}><strong>{dir.find(c=>c.id===t.target)?name(dir.find(c=>c.id===t.target)!):"目标待核实"}</strong> · {p?new Date(p.due*1000).toLocaleString():'草稿'} · {p?status[state??'NotDue']??state:'未排程'} · {t.id.slice(0,8)}<p>{t.preview}</p>
+ return <li key={t.id}><strong>{dir.find(c=>c.id===t.target)?name(dir.find(c=>c.id===t.target)!):"目标待核实"}</strong> · {p?new Date(p.due*1000).toLocaleString():'草稿'} · {p?status[state??'NotDue']??state:'未排程'} · {t.id.slice(0,8)}<p>{t.preview}</p>{!!row?.causes.length&&<details><summary>等待或异常原因（{row.causes.length}）</summary><p>{row.causes.map(c=>causes[c]??c).join("；")}</p>{row.blocking_keys.map(k=>{const idx=rules.findIndex(x=>x.revision===k.rule);const level=rules[idx]?.levels.find(x=>x.window===k.window&&x.id===k.threshold);return <small key={[k.rule,k.window,k.threshold].join("/")}>规则 {idx<0?"待刷新":idx+1} · {k.window==="Week"?"周":"5 小时"}剩余 ≤ {level?.threshold??"?"}%</small>})}{row.recovery_estimate!=null&&<small>预计额度重置：{new Date(row.recovery_estimate*1000).toLocaleString()}。届时仍需读取确认，不保证即刻发送。</small>}</details>}
  {a?<div>可能已经模拟送达，请先核对；重发可能产生重复。<button onClick={()=>confirm({t,kind:'received',attempt:a.id})}>已收到，移除</button><button onClick={()=>confirm({t,kind:'not_received',attempt:a.id})}>确认未收到，重新发送</button></div>:
  <div><button onClick={()=>edit(t,p)}>编辑</button><button onClick={()=>act('copy')}>复制为草稿</button>
  {p&&<button onClick={()=>run(()=>plansApi.pause(s.epoch,t,!p.paused))}>{p.paused?'恢复':'暂停'}</button>}
