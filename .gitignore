@@ -1,0 +1,6 @@
+/src-tauri/target/
+/desktop/target/
+/desktop/gen/
+/node_modules/
+/dist/
+.DS_Store
