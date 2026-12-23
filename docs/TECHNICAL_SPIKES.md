@@ -8,6 +8,8 @@
 
 [第四阶段](M0_PHASE4.md) 已验证共享服务重连、错误进程与错误运行时的拒绝行为。辅助功能的自有测试面板通过。真实窗口授权后未识别到对话 ID 或编辑器，AXManualAccessibility 返回 -25205。V08 保留手选，不能启用界面自动发送或停止。
 
+[第五阶段](M0_PHASE5.md) 已在真实桌面端确认一次已加载空闲目标的定时入队、自动开始和完成。V04 在该样本通过。V03 的空闲确认仍借助宿主只读对照，未验证仅靠独立服务稳定复现或唤醒未加载目标。
+
 - 本机 `codex --version` 返回 `codex-cli 0.179.0`。`codex queue --help` 支持以 UUID 或完整名称选择会话，说明恢复失败仍可能成功退出。[官方 CLI 参考](https://developers.openai.com/codex/cli/reference/) 说明队列接受文本。Pacer 固定使用核实过的 ID。
 - [App Server 官方文档](https://developers.openai.com/codex/app-server/) 列出了 `account/read`、`account/rateLimits/read`、`account/rateLimits/updated`、`thread/list`、`thread/read`、`turn/interrupt`。中断请求使用 threadId 和 turnId，需观察轮次最终状态。
 - 本机 `codex app-server --help` 列出代理和协议生成工具。它们是否可安全连接到当前桌面端、能否区分 CLI 与桌面对话，尚无结论。不要为验证自动拉起 Codex。
