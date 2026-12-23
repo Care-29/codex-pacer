@@ -28,6 +28,7 @@ pub struct Settings {
     permission: i32,
     notice: Option<String>,
     last_block: Option<String>,
+    native: codex_pacer_core::native_work::View,
 }
 #[tauri::command]
 pub fn fixture_settings(
@@ -47,6 +48,7 @@ pub fn fixture_settings(
         permission: PERMISSION.load(Ordering::Relaxed),
         notice: h.notice.clone(),
         last_block: h.last_block.clone(),
+        native: r.native_view(&epoch).map_err(code)?,
     })
 }
 #[tauri::command]

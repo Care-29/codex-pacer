@@ -216,6 +216,7 @@ impl Runtime {
         let sample = self.fresh_quota(e, now)?;
         let quota = self.quota_observation(e, now, minute, work, i.countdown)?;
         let guard = self.guard_check(e, quota, None)?;
+        self.native.reconcile(&guard);
         let observe = |p: &Plan| {
             let w = if p.kind == "week" {
                 Window::Week

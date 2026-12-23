@@ -101,6 +101,9 @@ impl Policy {
         Ok((minutes, None))
     }
     pub fn overlap(rules: &[Rule]) -> Result<Option<Overlap>> {
+        if rules.len() > 128 || rules.iter().any(|r| r.levels.len() > 64) {
+            return Err(Error::Invalid);
+        }
         Ok(Self::layout(rules)?.1)
     }
     pub fn new(rules: Vec<Rule>) -> Result<Self> {
@@ -355,6 +358,32 @@ pub struct Observation {
     pub countdown_secs: u32,
 }
 impl Runtime {
+    // Evaluate a native-work notification against current evidence without
+    // consuming a queue reminder, starting a countdown or persisting a waiver.
+    pub(crate) fn peek_guard(&self, e: &Epoch, o: Observation) -> Result<Outcome> {
+        let k = self.authorize(e)?;
+        let row: Option<(String, Option<String>)> = self
+            .store
+            .db
+            .query_row(
+                "SELECT rules,state FROM guard_settings WHERE account_key=?",
+                [k],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let (rules, saved) = row.unwrap_or(("[]".into(), None));
+        let policy = Policy::new(serde_json::from_str(&rules).map_err(|_| Error::Storage)?)?;
+        let mut temp = Guard::restore(saved.as_deref(), e)?;
+        Ok(temp.evaluate(
+            &policy,
+            o.minute_of_week,
+            o.now,
+            o.five,
+            o.week,
+            o.work_or_request,
+            o.countdown_secs,
+        ))
+    }
     pub fn guard_rules(&self, e: &Epoch) -> Result<(i64, Vec<Rule>)> {
         let k = self.authorize(e)?;
         let row: Option<(i64, String)> = self
@@ -396,6 +425,7 @@ impl Runtime {
         }
         tx.execute("INSERT INTO guard_settings(account_key,version,rules) VALUES(?,?,?) ON CONFLICT(account_key) DO UPDATE SET version=excluded.version,rules=excluded.rules,state=NULL",params![k,next,json])?;
         tx.commit()?;
+        self.native.clear_prompt();
         Ok(next)
     }
     /// Re-evaluate a fresh, account-bound observation immediately before persisting

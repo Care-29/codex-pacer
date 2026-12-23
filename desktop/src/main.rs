@@ -8,6 +8,8 @@ mod power;
 use capsule::{capsule_prefs, capsule_smoke, set_capsule_prefs};
 use power::{idle_status, set_idle};
 mod guarddesk;
+mod native_work;
+use native_work::{acknowledge_native, set_native_pref, simulate_native_started};
 mod saved_lock;
 use guarddesk::{
     fixture_enable_notifications, fixture_guard_reply, fixture_set_inputs, fixture_set_rules,
@@ -23,6 +25,17 @@ struct Smoke(bool);
 #[tauri::command]
 fn smoke_enabled(smoke: State<'_, Smoke>) -> bool {
     smoke.0
+}
+#[tauri::command]
+async fn smoke_nap(smoke: State<'_, Smoke>) -> Result<(), &'static str> {
+    if !smoke.0 {
+        return Err("not_in_smoke_mode");
+    }
+    tauri::async_runtime::spawn_blocking(|| {
+        std::thread::sleep(std::time::Duration::from_millis(100))
+    })
+    .await
+    .map_err(|_| "smoke_timer")
 }
 #[tauri::command]
 fn smoke_mark(smoke: State<'_, Smoke>, stage: u8) {
@@ -41,7 +54,7 @@ fn finish_smoke(
     }
     if ok {
         println!(
-            "pacer ui smoke: editor, native quota capsule, idle release, guard and per-task quota recovery OK"
+            "pacer ui smoke: grouped target, draft review, conflict windows, dual guard, native-work signals, recovery and capsule OK"
         );
         app.exit(0);
     } else {
@@ -207,7 +220,7 @@ fn main() {
         }
         // This watchdog belongs only to this disposable test process.
         std::thread::spawn(|| {
-            std::thread::sleep(std::time::Duration::from_secs(30));
+            std::thread::sleep(std::time::Duration::from_secs(60));
             eprintln!("pacer ui smoke timed out");
             std::process::exit(3);
         });
@@ -325,10 +338,14 @@ fn main() {
             schedule,
             pause_plan,
             smoke_mark,
+            smoke_nap,
             smoke_enabled,
             finish_smoke,
             refresh_quota,
             quota_recovery,
+            acknowledge_native,
+            set_native_pref,
+            simulate_native_started,
             inspect_rules,
             fixture_directory,
             fixture_report,

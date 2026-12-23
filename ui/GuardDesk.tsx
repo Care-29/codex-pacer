@@ -16,6 +16,7 @@ export function GuardDesk({epoch,s,r,run}:Props){
  const rows=draft??s.rules,cfg=inputs??s.inputs;const set=(n:number,x:Rule)=>edit(rows.map((r,i)=>i===n?x:r));
  const change=(p:Partial<Inputs>)=>setInputs({...cfg,...p});
  const q=r?.quota;const reading=(p:number|null|undefined)=>p!=null&&q?.usable?(used?100-p:p)+'%':'暂不可用';
+ const [signal,setSignal]=useState('');
  const act=r?.guard;const rule=s.rules.find(rule=>rule.revision===act?.current_rule);const activeRule=rule?'规则 '+(s.rules.indexOf(rule)+1)+' · '+(rule.all_day?'全天':fmt(rule.start)+'–'+fmt(rule.end)):'无生效规则';
  return <section aria-label="额度保护"><h2>额度与保护</h2><div className="quota">
  <div><b>5 小时{used?'已用':'剩余'} {reading(q?.five)}</b><small>模拟重置 {q?.five_reset?time(q.five_reset):'暂不可用'}</small></div>
@@ -32,6 +33,8 @@ export function GuardDesk({epoch,s,r,run}:Props){
  <div><button onClick={()=>run(()=>guards.reply(epoch,s.version,k,'Allow'))}>放行此阈值</button><button onClick={()=>run(()=>guards.reply(epoch,s.version,k,'Snooze'))}>15 分钟后提醒</button><button onClick={()=>run(()=>guards.reply(epoch,s.version,k,'Window'))}>本窗口本周期不拦截</button>
  {lv.action==='Countdown'&&!act.stopped&&<button onClick={()=>run(()=>guards.reply(epoch,s.version,k,'Stop'))}>现在暂停 Pacer</button>}</div></div>})}
  <small>只控制本地模拟发送，不中断 Codex 正在运行的工作。</small></aside>}
+ <details><summary>停机后的原生新工作</summary><p>当前只有模拟事件源。未接入真实 Codex 新任务监测或中断；Pacer 自己的派发仍受额度保护。</p><label>观察到新的手动工作时 <select aria-label="原生新工作偏好" value={s.native.ask_again?"ask":"ignore"} onChange={e=>{const ask=e.target.value==="ask";run(()=>guards.nativePref(epoch,ask))}}><option value="ask">再次询问（默认）</option><option value="ignore">不干预原生新工作</option></select></label><button onClick={()=>run(async()=>{const v=await guards.nativeStart(epoch);setSignal({Asked:"已询问",Ignored:"按偏好不干预",NotStopped:"当前未处于停止派发状态",Duplicate:"已处理该事件",Unavailable:"当前数据不可用，不采取干预"}[v])})}>模拟观察到原生新工作</button><small>{signal}</small></details>
+ {s.native.pending&&<aside aria-label="原生新工作询问"><strong>停止派发后，检测到 {s.native.pending.count} 个新的模拟原生工作。</strong><p>没有中断证据，不会自动停止。你要自行处理，还是对此次工作不干预？两项都不会放行 Pacer。</p>{["我会手动处理","本次不干预"].map(label=><button key={label} onClick={()=>run(()=>guards.nativeAck(epoch,s.native.pending!.last_event))}>{label}</button>)}</aside>}
  <details><summary>保护规则 · {s.rules.length} 条</summary>
  {draft===null?<><ul>{s.rules.map((r,i)=><li key={r.revision}>规则 {i+1} · {r.all_day?'全天':fmt(r.start)+'–'+fmt(r.end)} · {r.levels.length} 个阈值</li>)}</ul>
  <button onClick={()=>{setBase(s.version);edit(structuredClone(s.rules))}}>编辑规则</button></>:

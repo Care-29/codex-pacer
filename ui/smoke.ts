@@ -3,8 +3,9 @@ import {DraftBuffer} from './editorMemory';
 import {fixture} from './fixture';
 import {guards,type Rule} from './guards';
 import {api,plansApi,powerApi} from './ipc';
-const nap=(n:number)=>new Promise(r=>setTimeout(r,n));
-async function until(fn:()=>Promise<boolean>){for(let i=0;i<75;i++){if(await fn())return;await nap(100)}throw Error('fixture timeout')}
+// Hidden WebKit windows may throttle HTML timers. Keep polling the real IPC/DOM, using an isolated native clock.
+const nap=()=>invoke('smoke_nap');
+async function until(fn:()=>Promise<boolean>){for(let i=0;i<75;i++){if(await fn())return;await nap()}throw Error('fixture timeout')}
 export async function smoke(ep:string){
  const mark=(stage:number)=>invoke("smoke_mark",{stage});await mark(0);
  if(!document.querySelector('textarea')||!document.querySelector('[aria-label="额度保护"]'))throw Error('editor or guard UI missing');
@@ -37,14 +38,16 @@ export async function smoke(ep:string){
  const active=(await fixture.report(ep))!.guard.active,week=active.find(k=>k.window==='Week')!,five=active.find(k=>k.window==='FiveHours')!;
  await mark(6);await until(async()=>document.querySelector('[aria-label="当前保护"]')?.textContent?.includes('1 个')===true);
  if(!five||!week||!(await guards.read(ep)).notice||!(await api.snapshot()).tasks.some(t=>t.id==='protected'))throw Error('block or panel fallback missing');
+ if(!settings.native.ask_again)throw Error('wrong default');if(await guards.nativeStart(ep)!=='Asked')throw Error('did not re-ask');await until(async()=>!!document.querySelector('[aria-label="原生新工作询问"]'));const pending=(await guards.read(ep)).native.pending!;await guards.nativeAck(ep,pending.last_event);
+ await guards.nativePref(ep,false);if(await guards.nativeStart(ep)!=='Ignored'||(await guards.read(ep)).native.pending)throw Error('ignore did not apply');if(!(await fixture.report(ep))?.guard.stopped||!(await api.snapshot()).tasks.some(t=>t.id==='protected'))throw Error('intervention affected queue');
  await guards.reply(ep,version,week,'Snooze');await guards.reply(ep,version,five,'Allow');
  await until(async()=>!(await api.snapshot()).tasks.some(t=>t.id==='protected'));
  await mark(7); // Test that the real window IPC controls cannot implicitly release stale or exhausted usage.
- await guards.recovery(ep,true);await guards.setInputs(ep,{...settings.inputs,fresh:false});
+ await guards.recovery(ep,true);await mark(8);await guards.setInputs(ep,{...settings.inputs,fresh:false});
  await until(async()=>!!(await fixture.report(ep))?.quota.needs_manual);
- await guards.setInputs(ep,{...settings.inputs,week:0});await until(async()=>!!(await fixture.report(ep))?.quota.needs_manual);await guards.refresh(ep);
+ await mark(9);await guards.setInputs(ep,{...settings.inputs,week:0});await until(async()=>!!(await fixture.report(ep))?.quota.needs_manual);await guards.refresh(ep);await mark(10);
  await fixture.save(ep,'quota-review',null,'演示对话-B','synthetic',{kind:'after',seconds:0},false,true);
  await until(async()=>!!(await fixture.report(ep))?.rows.some(r=>r.id==='quota-review'&&r.state==='QuotaReview'));
- await guards.setInputs(ep,settings.inputs);await until(async()=>!!(await fixture.report(ep))?.quota.usable&&!(await fixture.report(ep))?.guard.exhausted);
- const held=(await api.snapshot()).tasks.find(t=>t.id==='quota-review');if(!held?.quota_review)throw Error('lost quota hold');await fixture.action(ep,held,{kind:'resume_quota'});await until(async()=>!(await api.snapshot()).tasks.some(t=>t.id==='quota-review'));
+ await mark(11);await guards.setInputs(ep,settings.inputs);await until(async()=>!!(await fixture.report(ep))?.quota.usable&&!(await fixture.report(ep))?.guard.exhausted);
+ await mark(12);const held=(await api.snapshot()).tasks.find(t=>t.id==='quota-review');if(!held?.quota_review)throw Error('lost quota hold');await fixture.action(ep,held,{kind:'resume_quota'});await until(async()=>!(await api.snapshot()).tasks.some(t=>t.id==='quota-review'));await mark(13);
 }

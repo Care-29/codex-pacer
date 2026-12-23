@@ -47,6 +47,7 @@ pub struct Snapshot {
 pub struct Runtime {
     store: Store,
     refresh: quota::Refresh,
+    native: native_work::Inbox,
     mode: Mode,
     epoch: Epoch,
     account: Option<String>,
@@ -56,6 +57,7 @@ impl Runtime {
         Self {
             store,
             refresh: Default::default(),
+            native: Default::default(),
             mode: Mode::Standby,
             epoch: Epoch::new(),
             account: None,
@@ -70,6 +72,7 @@ impl Runtime {
     }
     fn reset(&mut self, mode: Mode) -> Epoch {
         self.refresh = Default::default();
+        self.native = Default::default();
         self.mode = mode;
         self.account = None;
         self.epoch = Epoch::new();
@@ -192,6 +195,7 @@ pub mod scheduler;
 
 pub mod directory;
 pub mod fixture;
+pub mod native_work;
 pub mod quota;
 
 pub mod taskdesk;

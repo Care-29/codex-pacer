@@ -93,7 +93,7 @@ impl Store {
                     .0;
                 tx.execute_batch(ddl)?;
             }
-            1..=6 => {
+            1..=7 => {
                 tx.prepare("SELECT account_key,task_id,target_id,version,body FROM tasks LIMIT 0")?;
                 tx.prepare(RECOVER)?;
             }
@@ -120,6 +120,10 @@ impl Store {
         }
         tx.prepare("SELECT summary,latched,manual_recovery FROM quota_state LIMIT 0")?;
         tx.prepare("SELECT review,held FROM task_quota LIMIT 0")?;
+        if version < 7 {
+            tx.execute_batch(include_str!("../sql/0007_native_pref.sql"))?;
+        }
+        tx.prepare("SELECT ask_again FROM native_work_pref LIMIT 0")?;
         tx.commit()?;
         Ok(Self { db })
     }
