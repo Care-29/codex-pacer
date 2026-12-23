@@ -175,5 +175,6 @@ fn validate(s: &str, max: usize) -> Result<()> {
     }
 }
 
+pub mod guard;
 pub mod plans;
 pub mod scheduler;

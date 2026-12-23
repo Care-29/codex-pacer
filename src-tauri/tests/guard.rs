@@ -1,0 +1,136 @@
+use codex_pacer_core::guard::*;
+use codex_pacer_core::scheduler::Window::*;
+fn rule() -> Rule {
+    Rule {
+        revision: 1,
+        days: 127,
+        start: 0,
+        end: 0,
+        all_day: true,
+        levels: vec![
+            Level {
+                window: FiveHours,
+                id: 1,
+                threshold: 20.,
+                action: Action::Countdown,
+            },
+            Level {
+                window: FiveHours,
+                id: 2,
+                threshold: 10.,
+                action: Action::Stop,
+            },
+            Level {
+                window: Week,
+                id: 3,
+                threshold: 5.,
+                action: Action::Stop,
+            },
+        ],
+    }
+}
+fn rd(c: u64, n: f64) -> Option<Reading> {
+    Some(Reading {
+        cycle: c,
+        remaining: n,
+    })
+}
+#[test]
+fn cross_midnight_overlap_and_adjacent_intervals() {
+    let mut f = rule();
+    f.days = 1 << 4;
+    f.all_day = false;
+    f.start = 22 * 60;
+    f.end = 120;
+    let mut s = f.clone();
+    s.days = 1 << 5;
+    s.revision = 2;
+    s.start = 60;
+    s.end = 180;
+    assert!(Policy::new(vec![f.clone(), s.clone()]).is_err());
+    s.start = 120;
+    let p = Policy::new(vec![f, s]).unwrap();
+    let mut g = Guard::default();
+    let eval = |g: &mut Guard, n| g.evaluate(&p, n, 0, rd(1, 9.), rd(3, 90.), true, 30);
+    assert_eq!(eval(&mut g, 5 * 1440 + 119).active[0].rule, 1);
+    assert_eq!(eval(&mut g, 5 * 1440 + 120).active[0].rule, 2);
+    assert!(!eval(&mut g, 5 * 1440 + 180).pause_new);
+}
+#[test]
+fn no_work_prevents_countdown_until_request_and_no_repeat() {
+    let p = Policy::new(vec![rule()]).unwrap();
+    let mut g = Guard::default();
+    let eval = |g: &mut Guard, t, w| g.evaluate(&p, 720, t, rd(1, 20.), rd(1, 90.), w, 30);
+    let idle = eval(&mut g, 0, false);
+    assert!(idle.pause_new);
+    assert!(idle.notify.is_empty());
+    assert_eq!(idle.deadline, None);
+    let r = eval(&mut g, 10, true);
+    assert_eq!(r.deadline, Some(40));
+    assert_eq!(r.notify.len(), 1);
+    let r = eval(&mut g, 20, true);
+    assert_eq!(r.deadline, Some(40));
+    assert!(r.notify.is_empty());
+    assert!(eval(&mut g, 40, false).stopped);
+}
+#[test]
+fn threshold_release_never_waives_lower_or_other_window() {
+    let p = Policy::new(vec![rule()]).unwrap();
+    let mut g = Guard::default();
+    let a = g.evaluate(&p, 0, 0, rd(1, 19.), rd(1, 90.), true, 30);
+    g.respond(a.active[0], Response::Allow, 0).unwrap();
+    assert!(
+        !g.evaluate(&p, 0, 1, rd(1, 19.), rd(1, 90.), true, 30)
+            .pause_new
+    );
+    let b = g.evaluate(&p, 0, 2, rd(1, 10.), rd(5, 4.), true, 30);
+    assert!(b.stopped);
+    assert_eq!(b.active.len(), 2);
+    let five = *b.active.iter().find(|k| k.window == FiveHours).unwrap();
+    g.respond(five, Response::AllowWindow, 2).unwrap();
+    let c = g.evaluate(&p, 0, 3, rd(2, 99.), rd(5, 4.), true, 30);
+    assert!(c.stopped);
+    assert_eq!(c.active[0].window, Week);
+}
+#[test]
+fn snooze_expires_and_stale_data_cancels_countdown() {
+    let p = Policy::new(vec![rule()]).unwrap();
+    let mut g = Guard::default();
+    let a = g.evaluate(&p, 0, 0, rd(1, 20.), rd(1, 99.), true, 30);
+    g.respond(a.active[0], Response::SnoozeUntil(900), 0)
+        .unwrap();
+    assert!(
+        !g.evaluate(&p, 0, 899, rd(1, 20.), rd(1, 99.), true, 30)
+            .pause_new
+    );
+    assert_eq!(
+        g.evaluate(&p, 0, 900, rd(1, 20.), rd(1, 99.), true, 30)
+            .deadline,
+        Some(930)
+    );
+    let x = g.evaluate(&p, 0, 929, None, rd(1, 99.), true, 30);
+    assert!(x.stale && x.pause_new && !x.stopped);
+    assert!(g.respond(a.active[0], Response::Allow, 929).is_err());
+    assert_eq!(
+        g.evaluate(&p, 0, 931, rd(1, 20.), rd(1, 99.), true, 30)
+            .deadline,
+        Some(961)
+    );
+}
+#[test]
+fn no_rules_still_respects_hard_exhaustion_and_bad_data() {
+    let p = Policy::new(vec![]).unwrap();
+    let mut g = Guard::default();
+    assert!(
+        g.evaluate(&p, 0, 0, rd(1, 0.), rd(2, 99.), false, 30)
+            .exhausted
+    );
+    assert!(
+        g.evaluate(&p, 0, 0, rd(1, f64::NAN), rd(2, 99.), false, 30)
+            .stale
+    );
+    assert!(
+        !g.evaluate(&p, 0, 0, rd(1, 0.001), rd(2, 99.), false, 30)
+            .pause_new
+    );
+}
