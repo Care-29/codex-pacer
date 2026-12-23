@@ -1,0 +1,1 @@
+@import "tailwindcss" source(none); @source "./"; @source "../index.html"; :root { font-family: system-ui,sans-serif; color: #142c2a; background: #f9faf7; }
