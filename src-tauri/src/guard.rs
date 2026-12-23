@@ -96,7 +96,7 @@ pub enum Response {
     SnoozeUntil(i64),
     AllowWindow,
 }
-#[derive(Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, Clone, Debug, PartialEq, Eq)]
 pub struct Outcome {
     pub pause_new: bool,
     pub stopped: bool,

@@ -50,7 +50,7 @@ pub enum BusyPolicy {
     Wait,
     NativeQueue,
 }
-#[derive(Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, Debug, PartialEq, Eq)]
 pub enum Decision {
     NotDue,
     RefreshReset,

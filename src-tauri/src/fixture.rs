@@ -1,0 +1,311 @@
+//! Opt-in, local-only transport. Has no CLI, HTTP, account or real Codex adapter.
+use crate::{
+    guard::{Observation, Outcome, Reading},
+    plans::Plan,
+    scheduler::{Clock, Decision, ResetProof, State, Target, Window},
+    Attempt, Epoch, Error, Result, Runtime,
+};
+use rusqlite::{params, OptionalExtension, TransactionBehavior};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+#[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq)]
+pub enum Reply {
+    Accepted,
+    LostAck,
+    Unknown,
+    Rejected,
+}
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Inputs {
+    pub online: bool,
+    pub idle: bool,
+    pub fresh: bool,
+    pub five: f64,
+    pub week: f64,
+    pub reply: Reply,
+    pub countdown: u32,
+}
+impl Default for Inputs {
+    fn default() -> Self {
+        Self {
+            online: true,
+            idle: true,
+            fresh: true,
+            five: 80.,
+            week: 70.,
+            reply: Reply::Accepted,
+            countdown: 30,
+        }
+    }
+}
+impl Inputs {
+    pub fn validate(&self) -> Result<()> {
+        if !self.five.is_finite()
+            || !self.week.is_finite()
+            || !(0.0..=100.0).contains(&self.five)
+            || !(0.0..=100.0).contains(&self.week)
+            || !(1..=3600).contains(&self.countdown)
+        {
+            Err(Error::Invalid)
+        } else {
+            Ok(())
+        }
+    }
+    pub fn quota(&self, now: i64, minute: usize, work: bool) -> Observation {
+        let r = |remaining, w| {
+            (self.online && self.fresh).then_some(Reading {
+                remaining,
+                cycle: cycle(now, w),
+            })
+        };
+        Observation {
+            now,
+            minute_of_week: minute,
+            work_or_request: work,
+            five: r(self.five, Window::FiveHours),
+            week: r(self.week, Window::Week),
+            countdown_secs: self.countdown,
+        }
+    }
+}
+pub fn span(w: Window) -> i64 {
+    if w == Window::FiveHours {
+        18000
+    } else {
+        604800
+    }
+}
+pub fn cycle(now: i64, w: Window) -> u64 {
+    (now.max(0) / span(w)) as u64
+}
+pub fn next(now: i64, w: Window) -> i64 {
+    now.max(0) - (now.max(0) % span(w)) + span(w)
+}
+const TARGETS: [&str; 2] = ["演示对话-A", "演示对话-B"];
+pub struct At(pub i64);
+impl Clock for At {
+    fn now_seconds(&self) -> i64 {
+        self.0
+    }
+}
+#[derive(Serialize, Clone)]
+pub struct Row {
+    pub id: String,
+    pub state: String,
+}
+#[derive(Serialize, Clone)]
+pub struct Report {
+    pub now: i64,
+    pub five_reset: i64,
+    pub week_reset: i64,
+    pub rows: Vec<Row>,
+    pub guard: Outcome,
+    pub submitted: Option<String>,
+    pub delivered: Vec<String>,
+}
+impl Runtime {
+    // Record only observed unavailable time after due. Runtime restart/clock jumps do not turn
+    // a prolonged ordinary wait into a missed task. Conservative on backwards clock changes.
+    fn gaps(&mut self, k: &str, now: i64, online: bool) -> Result<HashMap<String, u64>> {
+        let tx = self
+            .store
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let last: Option<(i64, bool)> = tx
+            .query_row(
+                "SELECT last_at,online FROM fixture_clock WHERE account_key=?",
+                [k],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        if let Some((last, was_online)) = last {
+            if !online || !was_online || now.saturating_sub(last) > 3 || now < last {
+                tx.execute("INSERT INTO fixture_gap(account_key,task_id,seconds) SELECT account_key,task_id, CASE WHEN ?1 < ?2 THEN 3601 ELSE min(3601,max(0,?1-max(?2,due))) END FROM plans WHERE account_key=?3 AND due<=max(?1,?2) AND paused=0 ON CONFLICT(account_key,task_id) DO UPDATE SET seconds=min(3601,seconds+excluded.seconds)",params![now,last,k])?;
+            }
+        }
+        tx.execute("INSERT INTO fixture_clock VALUES(?,?,?) ON CONFLICT(account_key) DO UPDATE SET last_at=excluded.last_at,online=excluded.online",params![k,now,online])?;
+        let out = {
+            let mut q =
+                tx.prepare("SELECT task_id,seconds FROM fixture_gap WHERE account_key=?")?;
+            let v = q
+                .query_map([k], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<HashMap<_, _>>>()?;
+            v
+        };
+        tx.commit()?;
+        Ok(out)
+    }
+    pub fn fixture_tick(
+        &mut self,
+        e: &Epoch,
+        now: i64,
+        minute: usize,
+        i: &Inputs,
+    ) -> Result<Report> {
+        i.validate()?;
+        if now < 0 || minute >= 10080 {
+            return Err(Error::Invalid);
+        }
+        let key = self.authorize(e)?.to_owned();
+        if key != "fixture-only" {
+            return Err(Error::NotReady);
+        }
+        let gaps = self.gaps(&key, now, i.online)?;
+        let mut delivered = vec![];
+        let mut submitted = None;
+        // Reopening Pacer or reconnecting can consume affirmative proof, never invoke submit again.
+        if i.online {
+            for a in self.snapshot()?.unresolved {
+                let proof:Option<bool>=self.store.db.query_row("SELECT accepted FROM fixture_evidence WHERE attempt_id=? AND account_key=? AND task_id=? AND target_id=? AND version=?",params![a.id,key,a.task,a.target,a.version],|r|r.get(0)).optional()?;
+                if let Some(accepted) = proof {
+                    if accepted {
+                        self.received(e, &a)?;
+                        delivered.push(a.task)
+                    } else {
+                        self.fixture_reject(&key, &a)?;
+                    }
+                }
+            }
+        }
+        let failed = {
+            let mut q = self
+                .store
+                .db
+                .prepare("SELECT task_id FROM fixture_failed WHERE account_key=?")?;
+            let v = q
+                .query_map([&key], |r| r.get(0))?
+                .collect::<rusqlite::Result<HashSet<String>>>()?;
+            v
+        };
+        let plans = self.plans(e)?;
+        let work = plans
+            .iter()
+            .any(|p| !p.paused && !failed.contains(&p.id) && p.due <= now);
+        let quota = i.quota(now, minute, work);
+        let guard = self.guard_check(e, quota, None)?;
+        let observe = |p: &Plan| {
+            let w = if p.kind == "week" {
+                Window::Week
+            } else {
+                Window::FiveHours
+            };
+            let reset = match p.cycle {
+                Some(c) if i.online && i.fresh && cycle(now, w) == c => ResetProof::Same {
+                    window: w,
+                    cycle: c,
+                    expected: next(now, w),
+                },
+                Some(c)
+                    if i.online
+                        && i.fresh
+                        && cycle(now, w) > c
+                        && i64::try_from(c)
+                            .ok()
+                            .and_then(|c| c.checked_add(1))
+                            .and_then(|c| c.checked_mul(span(w)))
+                            == Some(p.due) =>
+                {
+                    ResetProof::Advanced {
+                        window: w,
+                        from: c,
+                        at: p.due,
+                    }
+                }
+                _ => ResetProof::Unknown,
+            };
+            State {
+                environment_ready: i.online,
+                manual_pause: failed.contains(&p.id),
+                unresolved: false,
+                missed_seconds: Some(*gaps.get(&p.id).unwrap_or(&0)),
+                target: if !TARGETS.contains(&p.target.as_str()) {
+                    Target::Unverified
+                } else if i.idle {
+                    Target::Idle
+                } else {
+                    Target::Busy
+                },
+                native_queue_supported: true,
+                quota_available: Some(!guard.exhausted && !guard.stale),
+                guard_allows: Some(!guard.pause_new),
+                reset,
+            }
+        };
+        let review = self.review(e, &At(now), observe)?;
+        let mut rows = vec![];
+        let mut took = false;
+        let pending = self
+            .snapshot()?
+            .unresolved
+            .into_iter()
+            .map(|a| a.task)
+            .collect::<HashSet<_>>();
+        for (p, d) in review {
+            let mut label = if pending.contains(&p.id) {
+                "Unknown".into()
+            } else if failed.contains(&p.id) {
+                "Failed".into()
+            } else {
+                match d {
+                    Decision::Eligible(_) => "Ready".into(),
+                    _ => format!("{d:?}"),
+                }
+            };
+            if !took && matches!(d, Decision::Eligible(_)) && !guard.pause_new {
+                // The synthetic transport is synchronous under the host's actor lock. Pin exact
+                // task version before the only submit call. No external side effects or real target.
+                let a = self.reserve(e, &p.id, &p.target, p.version)?;
+                submitted = Some(p.id.clone());
+                took = true;
+                if i.reply != Reply::Unknown {
+                    self.store.db.execute(
+                        "INSERT INTO fixture_evidence VALUES(?,?,?,?,?,?)",
+                        params![
+                            a.id,
+                            key,
+                            a.task,
+                            a.target,
+                            a.version,
+                            i.reply != Reply::Rejected
+                        ],
+                    )?;
+                }
+                match i.reply {
+                    Reply::Accepted => {
+                        self.received(e, &a)?;
+                        delivered.push(p.id.clone());
+                        label = "Delivered".into()
+                    }
+                    Reply::Rejected => {
+                        self.fixture_reject(&key, &a)?;
+                        label = "Failed".into()
+                    }
+                    _ => label = "Unknown".into(),
+                }
+            }
+            rows.push(Row {
+                id: p.id,
+                state: label,
+            });
+        }
+        Ok(Report {
+            now,
+            five_reset: next(now, Window::FiveHours),
+            week_reset: next(now, Window::Week),
+            rows,
+            guard,
+            submitted,
+            delivered,
+        })
+    }
+    fn fixture_reject(&mut self, k: &str, a: &Attempt) -> Result<()> {
+        let tx = self
+            .store
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if tx.execute("DELETE FROM open_attempts WHERE account_key=? AND task_id=? AND target_id=? AND task_version=? AND attempt_id=?",params![k,a.task,a.target,a.version,a.id])?!=1{return Err(Error::Conflict)}
+        tx.execute("INSERT INTO fixture_failed VALUES(?,?)", params![k, a.task])?;
+        tx.commit()?;
+        Ok(())
+    }
+}

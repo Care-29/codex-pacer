@@ -2,8 +2,10 @@ use codex_pacer_core::{Epoch, Error, Runtime, Snapshot, Store};
 use std::sync::Mutex;
 use tauri::{Manager, State};
 
+mod background;
 #[cfg(target_os = "macos")]
 mod lifecycle;
+use background::fixture_report;
 
 struct Core(Mutex<Runtime>);
 struct Demo(bool);
@@ -163,10 +165,12 @@ fn remove_task(
         .map_err(code)
 }
 fn main() {
+    let bg_smoke = std::env::args().any(|s| s == "--background-smoke");
+    let persistent = std::env::args().any(|s| s == "--demo-saved");
     let smoke = std::env::args().skip(1).any(|s| s == "--ui-smoke");
-    let demo = smoke || std::env::args().skip(1).any(|s| s == "--demo");
+    let demo = bg_smoke || persistent || smoke || std::env::args().skip(1).any(|s| s == "--demo");
     let mut ctx = tauri::generate_context!();
-    if smoke {
+    if smoke || bg_smoke {
         for w in &mut ctx.config_mut().app.windows {
             w.visible = false;
             w.focus = false;
@@ -180,14 +184,43 @@ fn main() {
     }
     tauri::Builder::default()
         .manage(Demo(demo))
+        .manage(background::Service(Mutex::new(background::Host::default())))
+        .on_window_event(move |window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+                if bg_smoke {
+                    let core = window.state::<Core>();
+                    let mut r = core.0.lock().unwrap();
+                    let e = r.snapshot().unwrap().epoch;
+                    if r.create(&e, "background-smoke", "演示对话-A", "synthetic")
+                        .is_ok()
+                    {
+                        r.schedule(
+                            &e,
+                            "background-smoke",
+                            1,
+                            codex_pacer_core::plans::Deadline::After { seconds: 1 },
+                            false,
+                            &Now(background::now()),
+                        )
+                        .unwrap();
+                    }
+                }
+            }
+        })
         .manage(Smoke(smoke))
         .setup(move |app| {
-            let store = if demo {
+            let store = if demo && !persistent {
                 Store::memory()
             } else {
                 let base = app.path().app_local_data_dir()?;
                 std::fs::create_dir_all(&base)?;
-                Store::open_private(&base.join("private"))
+                Store::open_private(&base.join(if persistent {
+                    "fixture-demo"
+                } else {
+                    "private"
+                }))
             }
             .map_err(|e| std::io::Error::other(code(e)))?;
             let mut runtime = Runtime::new(store);
@@ -200,7 +233,22 @@ fn main() {
                     .finish_sync(&epoch)
                     .map_err(|e| std::io::Error::other(code(e)))?;
             }
+            let epoch = runtime
+                .snapshot()
+                .map_err(|e| std::io::Error::other(code(e)))?
+                .epoch;
             app.manage(Core(Mutex::new(runtime)));
+            if demo {
+                background::start(app.handle().clone(), epoch, bg_smoke);
+            }
+            if bg_smoke {
+                let w = app
+                    .get_webview_window("main")
+                    .ok_or_else(|| std::io::Error::other("no main window"))?;
+                std::thread::spawn(move || {
+                    let _ = w.close();
+                });
+            }
             #[cfg(target_os = "macos")]
             if !demo {
                 lifecycle::start(app.handle().clone());
@@ -218,10 +266,20 @@ fn main() {
             schedule,
             pause_plan,
             smoke_enabled,
-            finish_smoke
+            finish_smoke,
+            fixture_report
         ])
-        .run(ctx)
-        .expect("Pacer desktop initialization failed");
+        .build(ctx)
+        .expect("Pacer desktop initialization failed")
+        .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.show();
+                    let _ = w.set_focus();
+                }
+            }
+        });
 }
 
 #[cfg(test)]

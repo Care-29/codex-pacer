@@ -8,6 +8,7 @@ publish = false
 cc = "1"
 tauri-build = { version = "2", features = [] }
 [dependencies]
+libc = "0.2"
 codex-pacer-core = { path = "../src-tauri" }
 tauri = { version = "2", features = [] }
 [features]

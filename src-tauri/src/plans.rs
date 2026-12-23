@@ -79,6 +79,10 @@ impl Runtime {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         bump(&tx, &key, id, v)?;
         tx.execute("INSERT INTO plans(account_key,task_id,kind,due,cycle,enqueue) VALUES(?,?,?,?,?,?) ON CONFLICT(account_key,task_id) DO UPDATE SET kind=excluded.kind,due=excluded.due,cycle=excluded.cycle,enqueue=excluded.enqueue",params![key,id,kind,due,cycle,queued])?;
+        tx.execute(
+            "DELETE FROM fixture_gap WHERE account_key=? AND task_id=?",
+            params![key, id],
+        )?;
         tx.commit()?;
         Ok(())
     }

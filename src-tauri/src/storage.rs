@@ -91,7 +91,7 @@ impl Store {
                     .0;
                 tx.execute_batch(ddl)?;
             }
-            1..=3 => {
+            1..=4 => {
                 tx.prepare("SELECT account_key,task_id,target_id,version,body FROM tasks LIMIT 0")?;
                 tx.prepare(RECOVER)?;
             }
@@ -105,6 +105,10 @@ impl Store {
             tx.execute_batch(include_str!("../sql/0003_guard.sql"))?;
         }
         tx.prepare("SELECT version,rules,state FROM guard_settings LIMIT 0")?;
+        if version < 4 {
+            tx.execute_batch(include_str!("../sql/0004_fixture.sql"))?;
+        }
+        tx.prepare("SELECT last_at,online FROM fixture_clock LIMIT 0")?;
         tx.commit()?;
         Ok(Self { db })
     }
