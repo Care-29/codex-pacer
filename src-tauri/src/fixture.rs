@@ -135,6 +135,14 @@ impl Runtime {
         tx.commit()?;
         Ok(out)
     }
+    pub fn fixture_has_request(&self, e: &Epoch, now: i64) -> Result<bool> {
+        self.require_fixture(e)?;
+        Ok(self.store.db.query_row("SELECT EXISTS(SELECT 1 FROM plans p JOIN tasks t USING(account_key,task_id)
+        WHERE p.account_key='fixture-only' AND p.paused=0 AND p.due<=?
+        AND NOT EXISTS(SELECT 1 FROM fixture_failed f WHERE f.account_key=p.account_key AND f.task_id=p.task_id)
+        AND NOT EXISTS(SELECT 1 FROM open_attempts a WHERE a.account_key=p.account_key AND a.target_id=t.target_id)
+        AND NOT EXISTS(SELECT 1 FROM fixture_gap g WHERE g.account_key=p.account_key AND g.task_id=p.task_id AND g.seconds>3600))",[now],|r|r.get(0))?)
+    }
     pub fn fixture_tick(
         &mut self,
         e: &Epoch,
@@ -177,10 +185,7 @@ impl Runtime {
                 .collect::<rusqlite::Result<HashSet<String>>>()?;
             v
         };
-        let plans = self.plans(e)?;
-        let work = plans
-            .iter()
-            .any(|p| !p.paused && !failed.contains(&p.id) && p.due <= now);
+        let work = !i.idle || self.fixture_has_request(e, now)?;
         let quota = i.quota(now, minute, work);
         let guard = self.guard_check(e, quota, None)?;
         let observe = |p: &Plan| {

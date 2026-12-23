@@ -59,6 +59,7 @@ pub enum Decision {
     Paused,
     TargetUnverified,
     WaitForIdle,
+    WaitForEarlier,
     WaitQuota,
     WaitGuard,
     WaitEnvironment,

@@ -35,6 +35,7 @@ pub fn fixture_settings(
     epoch: Epoch,
 ) -> Result<Settings, &'static str> {
     let h = host.0.lock().map_err(|_| "unavailable")?;
+    h.check(&epoch)?;
     let r = core.0.lock().map_err(|_| "unavailable")?;
     r.require_fixture(&epoch).map_err(code)?;
     let (version, rules) = r.guard_rules(&epoch).map_err(code)?;
@@ -69,6 +70,7 @@ pub fn fixture_set_inputs(
     inputs: Inputs,
 ) -> Result<(), &'static str> {
     let mut h = host.0.lock().map_err(|_| "unavailable")?;
+    h.check(&epoch)?;
     let r = core.0.lock().map_err(|_| "unavailable")?;
     r.save_fixture_config(&epoch, &inputs).map_err(code)?;
     h.config = inputs;
@@ -94,11 +96,11 @@ pub fn fixture_guard_reply(
     let mut r = core.0.lock().map_err(|_| "unavailable")?;
     r.require_fixture(&epoch).map_err(code)?;
     let n = now();
-    let plans = r.plans(&epoch).map_err(code)?;
+    h.check(&epoch)?;
     let obs = h.config.quota(
         n,
         minute(n).ok_or("invalid_clock")?,
-        plans.iter().any(|p| !p.paused && p.due <= n),
+        !h.config.idle || r.fixture_has_request(&epoch, n).map_err(code)?,
     );
     let reply = match choice {
         Choice::Allow => Response::Allow,

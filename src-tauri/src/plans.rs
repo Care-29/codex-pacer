@@ -161,6 +161,28 @@ impl Runtime {
                 p.order,
             )
         });
+        // A later queued send may not jump over an older automatic wait on
+        // the same target. Human-paused/manual-review tasks are not running
+        // heads; an unresolved external attempt already pins its entire target.
+        let mut heads = std::collections::HashSet::new();
+        for (plan, decision) in &mut result {
+            match decision {
+                Decision::Eligible(_) => {
+                    if !heads.insert(plan.target.clone()) {
+                        *decision = Decision::WaitForEarlier;
+                    }
+                }
+                Decision::WaitForIdle
+                | Decision::WaitQuota
+                | Decision::WaitGuard
+                | Decision::RefreshReset
+                    if plan.due <= clock.now_seconds() =>
+                {
+                    heads.insert(plan.target.clone());
+                }
+                _ => {}
+            }
+        }
         Ok(result)
     }
     /// Single caller serializes the coordinator. The durable claim is still checked

@@ -8,11 +8,28 @@ use tauri::{Manager, State};
 
 #[derive(Default)]
 pub struct Host {
+    pub epoch: Option<Epoch>,
     pub config: Inputs,
     pub latest: Option<Report>,
     pub error: bool,
     pub notice: Option<String>,
     pub deferred: Vec<codex_pacer_core::guard::Key>,
+}
+impl Host {
+    pub fn bind(&mut self, e: Epoch, c: Inputs) {
+        *self = Self {
+            epoch: Some(e),
+            config: c,
+            ..Default::default()
+        };
+    }
+    pub fn check(&self, e: &Epoch) -> Result<(), &'static str> {
+        if self.epoch.as_ref() == Some(e) {
+            Ok(())
+        } else {
+            Err("stale_binding")
+        }
+    }
 }
 pub struct Service(pub Mutex<Host>);
 pub fn now() -> i64 {
@@ -41,6 +58,9 @@ pub fn start(app: tauri::AppHandle, epoch: Epoch, bg_smoke: bool) {
                 let core = app.state::<Core>();
                 // All operations taking both locks use host -> core. No bridge I/O.
                 let Ok(mut h) = host.0.lock() else { break };
+                if h.check(&epoch).is_err() {
+                    break;
+                }
                 let Ok(mut r) = core.0.lock() else { break };
                 let n = now();
                 let result = minute(n)
@@ -90,8 +110,9 @@ pub fn fixture_report(
     core.0
         .lock()
         .map_err(|_| "unavailable")?
-        .plans(&epoch)
+        .require_fixture(&epoch)
         .map_err(code)?;
+    h.check(&epoch)?;
     if h.error {
         return Err("fixture_error");
     }
@@ -106,6 +127,7 @@ pub fn save_editor(
     editor: codex_pacer_core::taskdesk::Editor,
 ) -> Result<(), &'static str> {
     let h = host.0.lock().map_err(|_| "unavailable")?;
+    h.check(&epoch)?;
     let fresh = h.config.fresh && h.config.online;
     core.0
         .lock()
@@ -126,4 +148,41 @@ pub fn task_action(
         .map_err(|_| "unavailable")?
         .fixture_action(&epoch, &id, version, action, now())
         .map_err(code)
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+    use codex_pacer_core::{Runtime, Store};
+    use tauri::test::{mock_builder, mock_context, noop_assets};
+    #[test]
+    fn cached_report_is_hidden_after_account_or_instance_changes() {
+        let mut r = Runtime::new(Store::memory().unwrap());
+        let p = r.observe_desktop(true);
+        let a = r.confirm_identity(&p, "fixture-only").unwrap();
+        r.finish_sync(&a).unwrap();
+        let mut h = Host::default();
+        h.bind(a.clone(), Inputs::default());
+        h.latest = Some(r.fixture_tick(&a, 10, 3, &h.config).unwrap());
+        let app = mock_builder()
+            .manage(Core(Mutex::new(r)))
+            .manage(Service(Mutex::new(h)))
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        assert!(fixture_report(app.state(), app.state(), a.clone())
+            .unwrap()
+            .is_some());
+        let bind = |k: &str| {
+            let c = app.state::<Core>();
+            let mut r = c.0.lock().unwrap();
+            let p = r.observe_desktop(true);
+            let e = r.confirm_identity(&p, k).unwrap();
+            r.finish_sync(&e).unwrap();
+            e
+        };
+        let b = bind("another-synthetic-account");
+        assert!(fixture_report(app.state(), app.state(), b).is_err());
+        let newer = bind("fixture-only");
+        assert!(fixture_report(app.state(), app.state(), newer).is_err());
+    }
 }

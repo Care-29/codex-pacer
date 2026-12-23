@@ -251,13 +251,14 @@ fn main() {
                 .map_err(|e| std::io::Error::other(code(e)))?
                 .epoch;
             if demo {
+                let config = runtime
+                    .restore_fixture_config(&epoch)
+                    .map_err(|e| std::io::Error::other(code(e)))?;
                 app.state::<background::Service>()
                     .0
                     .lock()
                     .map_err(|_| std::io::Error::other("unavailable"))?
-                    .config = runtime
-                    .restore_fixture_config(&epoch)
-                    .map_err(|e| std::io::Error::other(code(e)))?;
+                    .bind(epoch.clone(), config);
                 if !smoke && !bg_smoke {
                     guarddesk::check_access();
                 }

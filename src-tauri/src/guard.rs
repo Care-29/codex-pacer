@@ -243,7 +243,7 @@ impl Guard {
                     out.deadline = Some(out.deadline.map_or(end, |v| v.min(end)));
                 }
             }
-            if (action < Action::Countdown || work_or_request) && self.announced.insert(key) {
+            if work_or_request && self.announced.insert(key) {
                 out.notify.push(key);
             }
         }

@@ -1,7 +1,7 @@
 import {useState} from 'react';
 import {api,plansApi,type Snapshot,type Task,type Plan} from './ipc';
 import {fixture,type Report,type When} from './fixture';
-const status:Record<string,string>={Unknown:'送达待确认',Failed:'已明确拒收',ConfirmMissed:'已过期 · 需确认',ConfirmReset:'重置时间待确认',Reconcile:'同一对话有待核对任务',RefreshReset:'等待重置证据',NotDue:'已安排',Ready:'已到期',Paused:'已暂停',WaitForIdle:'等待对话空闲',WaitQuota:'等待额度',WaitGuard:'受保护规则暂停',WaitEnvironment:'等待重新连接',TargetUnverified:'目标待核实',Delivered:'模拟已送达'};
+const status:Record<string,string>={Unknown:'送达待确认',Failed:'已明确拒收',ConfirmMissed:'已过期 · 需确认',ConfirmReset:'重置时间待确认',Reconcile:'同一对话有待核对任务',RefreshReset:'等待重置证据',NotDue:'已安排',Ready:'已到期',Paused:'已暂停',WaitForIdle:'等待对话空闲',WaitForEarlier:'等待同一对话中更早的任务',WaitQuota:'等待额度',WaitGuard:'受保护规则暂停',WaitEnvironment:'等待重新连接',TargetUnverified:'目标待核实',Delivered:'模拟已送达'};
 type Props={s:Snapshot;plans:Plan[];report:Report|null;run:(f:()=>Promise<void>)=>void;disabled:boolean};
 export function Tasks({s,plans,report,run,disabled}:Props){
  const [id,setId]=useState<string|null>(null),[version,setV]=useState<number|null>(null),[body,write]=useState(''),[target,choose]=useState('演示对话-A'),[kind,setK]=useState('after'),[sec,setSec]=useState('60'),[date,setDate]=useState(''),[queued,setQ]=useState(false);
