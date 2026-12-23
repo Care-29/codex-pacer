@@ -1,4 +1,5 @@
 import {invoke} from '@tauri-apps/api/core';
+import {DraftBuffer} from './editorMemory';
 import {fixture} from './fixture';
 import {guards,type Rule} from './guards';
 import {api,plansApi,powerApi} from './ipc';
@@ -15,9 +16,12 @@ export async function smoke(ep:string){
  const pick=document.querySelector<HTMLSelectElement>('select[aria-label="固定目标"]')!;await until(async()=>pick.querySelectorAll('optgroup').length===2);
  if(pick.value!==''||new Set(Array.from(pick.options).filter(o=>o.textContent?.includes('方案复核')).map(o=>o.value)).size<3)throw Error('directory fallback or disambiguation');
  pick.value='fixture-thread-03';pick.dispatchEvent(new Event('change',{bubbles:true}));
+ for(const m of [15,30,60]){button(m+' 分钟')?.click();await until(async()=>document.querySelector<HTMLInputElement>('input[min="0"][type="number"]')?.value===String(m*60)||Array.from(document.querySelectorAll<HTMLInputElement>('input')).some(i=>i.value===String(m*60)));}
+ const mem=new DraftBuffer();const seed=mem.enter('A');mem.put('A',{...seed,body:'private-fixture'});if(mem.enter('A').body!=='private-fixture'||mem.enter('B').body)throw Error('draft isolation');mem.put('A',{...seed,body:'late'});if(mem.enter('B').body)throw Error('late draft');
  selector.value='draft';selector.dispatchEvent(new Event('change',{bubbles:true}));
  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(area,'widget smoke draft');area.dispatchEvent(new Event('input',{bubbles:true}));
- await until(async()=>!!button('保存草稿')&&!button('保存草稿')!.disabled);button('保存草稿')!.click();await until(async()=>(await api.snapshot()).tasks.some(x=>x.preview==='widget smoke draft'));
+ await until(async()=>!!button('保存草稿')&&!button('保存草稿')!.disabled);area.blur();window.dispatchEvent(new CustomEvent('pacer-new-draft',{detail:true}));await until(async()=>area.value==='widget smoke draft');button('保存草稿')!.click();await until(async()=>!!button('确认保存'));const preview=document.querySelector('[aria-label="保存前确认"]');if(!preview?.textContent?.includes('商品调研 / 方案复核 · 03')||!preview.textContent.includes('widget smoke draft')||(await api.snapshot()).tasks.some(t=>t.preview==='widget smoke draft'))throw Error('premature save');
+ button('确认保存')!.click();await until(async()=>(await api.snapshot()).tasks.some(x=>x.preview==='widget smoke draft'));
  const widget=(await api.snapshot()).tasks.find(x=>x.preview==='widget smoke draft')!;if(widget.target!=='fixture-thread-03')throw Error('retargeted');await api.remove(ep,widget);
  await fixture.save(ep,'smoke-synthetic',null,'演示对话-A','synthetic',{kind:'after',seconds:60},false);
  await until(async()=>(await powerApi.read()).held);await powerApi.set(false);if((await powerApi.read()).held)throw Error('idle assertion not released');await powerApi.set(true);

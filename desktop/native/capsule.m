@@ -95,6 +95,7 @@ void PacerStartCapsule(int fixture,int persist,int test,void (*action)(int)){
  PacerKnob *knob=[[PacerKnob alloc] initWithFrame:NSMakeRect(0,0,20,40)];knob.toolTip=@"拖动浮窗";[v addSubview:knob];
  NSMenu *menu=[NSMenu new]; int tags[]={2,5,3,4}; int idx=0;for(NSString *title in @[@"浮窗设置",@"安排「继续」…",@"隐藏浮窗",@"退出 Pacer…"]){NSMenuItem *item=[[NSMenuItem alloc] initWithTitle:title action:@selector(menu:) keyEquivalent:@""];item.tag=tags[idx++];item.target=a;[menu addItem:item];}v.menu=menu;summary.menu=menu;plus.menu=menu;
  observeWorkspace(NSWorkspace.sharedWorkspace.notificationCenter);
+ [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidResignActiveNotification object:NSApp queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){(void)n;if(!testing)navigate(6);}];
  [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){(void)n;constrain();render();}];
  render();
 }

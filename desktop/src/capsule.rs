@@ -26,6 +26,24 @@ extern "C" {
 static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
 extern "C" fn open(action: i32) {
     if let Some(a) = APP.get() {
+        if action == 6 {
+            let strong = a
+                .try_state::<super::background::Service>()
+                .and_then(|h| {
+                    h.0.lock()
+                        .ok()?
+                        .latest
+                        .as_ref()
+                        .map(|r| r.guard.stopped || r.guard.deadline.is_some())
+                })
+                .unwrap_or(false);
+            if !strong {
+                if let Some(w) = a.get_webview_window("main") {
+                    let _ = w.hide();
+                }
+            }
+            return;
+        }
         if action == 4 {
             a.exit(0);
             return;

@@ -155,6 +155,7 @@ pub fn save_editor(
     epoch: Epoch,
     editor: codex_pacer_core::taskdesk::Editor,
     quota_review: Option<bool>,
+    reviewed_reset: Option<i64>,
 ) -> Result<(), &'static str> {
     let h = host.0.lock().map_err(|_| "unavailable")?;
     h.check(&epoch)?;
@@ -162,7 +163,21 @@ pub fn save_editor(
     let n = now();
     r.poll_fixture_quota(&epoch, n, &h.config, codex_pacer_core::quota::Reason::Timer)
         .map_err(code)?;
-    let fresh = r.fresh_quota(&epoch, n).map_err(code)?.is_some();
+    let sample = r.fresh_quota(&epoch, n).map_err(code)?;
+    use codex_pacer_core::taskdesk::When;
+    if matches!(editor.when, When::Five | When::Week) {
+        let actual = sample.map(|s| {
+            if matches!(editor.when, When::Five) {
+                s.five.reset
+            } else {
+                s.week.reset
+            }
+        });
+        if reviewed_reset.is_none() || reviewed_reset != actual {
+            return Err("reset_changed_review_again");
+        }
+    }
+    let fresh = sample.is_some();
     r.save_fixture_policy(&epoch, editor, n, fresh, quota_review)
         .map_err(code)
 }

@@ -7,6 +7,7 @@ import {CapsuleControls} from './CapsuleControls';
 import {Tasks} from './Tasks';
 import {GuardDesk} from './GuardDesk';
 import {guards,type Settings} from './guards';
+import {editorMemory} from './editorMemory';
 import {smoke} from './smoke';
 import './style.css';
 const modes={Standby:'待机',Unbound:'等待确认账号',Syncing:'同步中',Ready:'就绪'};
@@ -21,7 +22,7 @@ function App(){
  const [note,say]=useState(''),[busy,work]=useState(false),[rev,refresh]=useState(0),once=useRef(false);
  const run=async(f:()=>Promise<void>)=>{if(busy)return;work(true);try{await f();say('已更新。');refresh(n=>n+1)}catch(e){say(String(e)==='overlap_or_changed'?'保存失败：规则时段重叠，或规则已被其他窗口修改。':'操作未完成（'+String(e)+'）。请核对当前状态。')}finally{work(false)}};
  useEffect(()=>{let closed=false,t:ReturnType<typeof setTimeout>,stop:(()=>void)|undefined;const read=async()=>{try{const power=await powerApi.read();if(!closed)setIdle(power);const d=await plansApi.demo();const snap=await api.snapshot();const [p,r,conf]=d&&snap.mode==='Ready'?await Promise.all([plansApi.list(snap.epoch),fixture.report(snap.epoch),guards.read(snap.epoch)]):[[],null,null] as [Plan[],null,null];if(!closed){set(snap);plans(p);report(r);setSettings(conf);mode(d)}}catch{if(!closed){set(null);plans([]);report(null);setSettings(null);setReceipt('');say('暂时无法读取状态，请刷新。')}}};
- (async()=>{try{const unlisten=await listen('pacer-presence-changed',()=>{if(!closed){set(null);plans([]);report(null);setSettings(null);setReceipt('');refresh(n=>n+1)}});if(closed)unlisten();else stop=unlisten}catch{}if(closed)return;const tick=async()=>{await read();if(!closed&&await plansApi.demo())t=setTimeout(tick,650)};await tick()})().catch(()=>{});return()=>{closed=true;clearTimeout(t);stop?.()}
+ (async()=>{try{const unlisten=await listen('pacer-presence-changed',()=>{if(!closed){editorMemory.drop();set(null);plans([]);report(null);setSettings(null);setReceipt('');refresh(n=>n+1)}});if(closed)unlisten();else stop=unlisten}catch{}if(closed)return;const tick=async()=>{await read();if(!closed&&await plansApi.demo())t=setTimeout(tick,650)};await tick()})().catch(()=>{});return()=>{closed=true;clearTimeout(t);stop?.()}
  },[rev]);
  useEffect(()=>{if(!s||!demo||once.current)return;once.current=true;(async()=>{if(!await smokeApi.active())return;try{
   await smoke(s.epoch);await smokeApi.finish(true)
