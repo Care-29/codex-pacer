@@ -5,7 +5,7 @@ use tauri::{Manager, State};
 mod background;
 #[cfg(target_os = "macos")]
 mod lifecycle;
-use background::fixture_report;
+use background::{fixture_report, save_editor, task_action};
 
 struct Core(Mutex<Runtime>);
 struct Demo(bool);
@@ -267,7 +267,9 @@ fn main() {
             pause_plan,
             smoke_enabled,
             finish_smoke,
-            fixture_report
+            fixture_report,
+            save_editor,
+            task_action
         ])
         .build(ctx)
         .expect("Pacer desktop initialization failed")

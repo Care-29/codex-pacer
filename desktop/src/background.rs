@@ -82,3 +82,33 @@ pub fn fixture_report(
     }
     Ok(h.latest.clone())
 }
+
+#[tauri::command]
+pub fn save_editor(
+    core: State<'_, Core>,
+    host: State<'_, Service>,
+    epoch: Epoch,
+    editor: codex_pacer_core::taskdesk::Editor,
+) -> Result<(), &'static str> {
+    let h = host.0.lock().map_err(|_| "unavailable")?;
+    let fresh = h.config.fresh && h.config.online;
+    core.0
+        .lock()
+        .map_err(|_| "unavailable")?
+        .save_fixture_task(&epoch, editor, now(), fresh)
+        .map_err(code)
+}
+#[tauri::command]
+pub fn task_action(
+    core: State<'_, Core>,
+    epoch: Epoch,
+    id: String,
+    version: i64,
+    action: codex_pacer_core::taskdesk::Action,
+) -> Result<(), &'static str> {
+    core.0
+        .lock()
+        .map_err(|_| "unavailable")?
+        .fixture_action(&epoch, &id, version, action, now())
+        .map_err(code)
+}

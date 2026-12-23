@@ -180,3 +180,5 @@ pub mod plans;
 pub mod scheduler;
 
 pub mod fixture;
+
+pub mod taskdesk;
