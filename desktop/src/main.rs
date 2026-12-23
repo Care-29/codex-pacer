@@ -4,6 +4,29 @@ use tauri::{Manager, State};
 
 struct Core(Mutex<Runtime>);
 struct Demo(bool);
+struct Smoke(bool);
+#[tauri::command]
+fn smoke_enabled(smoke: State<'_, Smoke>) -> bool {
+    smoke.0
+}
+#[tauri::command]
+fn finish_smoke(
+    app: tauri::AppHandle,
+    smoke: State<'_, Smoke>,
+    ok: bool,
+) -> Result<(), &'static str> {
+    if !smoke.0 {
+        return Err("not_in_smoke_mode");
+    }
+    if ok {
+        println!("pacer ui smoke: embedded React + native IPC + synthetic plan OK");
+        app.exit(0);
+    } else {
+        eprintln!("pacer ui smoke: failed");
+        app.exit(2);
+    }
+    Ok(())
+}
 struct Now(i64);
 impl codex_pacer_core::scheduler::Clock for Now {
     fn now_seconds(&self) -> i64 {
@@ -137,9 +160,24 @@ fn remove_task(
         .map_err(code)
 }
 fn main() {
-    let demo = std::env::args().skip(1).any(|s| s == "--demo");
+    let smoke = std::env::args().skip(1).any(|s| s == "--ui-smoke");
+    let demo = smoke || std::env::args().skip(1).any(|s| s == "--demo");
+    let mut ctx = tauri::generate_context!();
+    if smoke {
+        for w in &mut ctx.config_mut().app.windows {
+            w.visible = false;
+            w.focus = false;
+        }
+        // This watchdog belongs only to this disposable test process.
+        std::thread::spawn(|| {
+            std::thread::sleep(std::time::Duration::from_secs(30));
+            eprintln!("pacer ui smoke timed out");
+            std::process::exit(3);
+        });
+    }
     tauri::Builder::default()
         .manage(Demo(demo))
+        .manage(Smoke(smoke))
         .setup(move |app| {
             let store = if demo {
                 Store::memory()
@@ -171,9 +209,11 @@ fn main() {
             demo_enabled,
             get_plans,
             schedule,
-            pause_plan
+            pause_plan,
+            smoke_enabled,
+            finish_smoke
         ])
-        .run(tauri::generate_context!())
+        .run(ctx)
         .expect("Pacer desktop initialization failed");
 }
 

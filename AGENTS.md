@@ -4,7 +4,7 @@
 
 1. 先读 [PRD](docs/PRD.md) 的范围和默认行为，再读所改模块对应的设计文档。
 2. 按 [开发路线](docs/ROADMAP.md) 推进。先验证 [Codex 桥接能力](docs/TECHNICAL_SPIKES.md)，不要把文档中的协议名、命令或设计草案当作实测结论。
-3. M0 仍在验证；M1 首个存储切片见 [存储契约](docs/M1_STORAGE.md)，运行 `python3 -B -m unittest discover -s tests/m1 -v` 复核。运行 `python3 -B -m unittest discover -s spikes/m0 -v` 检查探针，其他命令见 [M0 报告](docs/M0_BRIDGE.md)。尚未初始化应用工程。
+3. M0 仍在验证；M1 首个存储切片见 [存储契约](docs/M1_STORAGE.md)，运行 `python3 -B -m unittest discover -s tests/m1 -v` 复核。运行 `python3 -B -m unittest discover -s spikes/m0 -v` 检查探针，其他命令见 [M0 报告](docs/M0_BRIDGE.md)。Rust、Tauri、前端和本地模拟验收的入口见[本地开发记录](docs/LOCAL_DEVELOPMENT.md)。
 
 ## 不可破坏的行为
 

@@ -16,3 +16,4 @@ export const plansApi={
   schedule:(epoch:string,t:Task,seconds:number)=>invoke<void>('schedule',{epoch,id:t.id,version:t.version,deadline:{kind:'after',seconds},queued:false}),
   pause:(epoch:string,t:Task,paused:boolean)=>invoke<void>('pause_plan',{epoch,id:t.id,version:t.version,paused}),
 };
+export const smokeApi={active:()=>invoke<boolean>('smoke_enabled'),finish:(ok:boolean)=>invoke<void>('finish_smoke',{ok})};

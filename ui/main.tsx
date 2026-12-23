@@ -1,6 +1,6 @@
 import {useEffect,useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {api,plansApi,type Snapshot,type Plan} from './ipc';
+import {api,plansApi,smokeApi,type Snapshot,type Plan} from './ipc';
 import './style.css';
 
 const modes={Standby:'待机',Unbound:'等待确认账号',Syncing:'同步中',Ready:'就绪'};
@@ -14,6 +14,18 @@ function App(){
    const ps=s.mode==='Ready'?await plansApi.list(s.epoch):[];
    if(active){set(s);setDemo(d);setPlans(ps);}
  })().catch(()=>{if(active)say('无法读取本地状态，请刷新。')});return()=>{active=false}},[rev]);
+ useEffect(()=>{if(!snap||!demo)return;
+    (async()=>{if(!await smokeApi.active())return;
+      try{
+        const id='smoke-synthetic';await api.create(snap.epoch,id,'room','synthetic fixture');
+        const t=(await api.snapshot()).tasks.find(x=>x.id===id);if(!t)throw Error();
+        await plansApi.schedule(snap.epoch,t,60);const p=(await plansApi.list(snap.epoch))[0];
+        if(p.id!==id||p.kind!=='relative')throw Error();await plansApi.pause(snap.epoch,p,true);
+        if(!(await plansApi.list(snap.epoch))[0].paused)throw Error();
+        await smokeApi.finish(true);
+      }catch{await smokeApi.finish(false)}
+    })().catch(()=>{});
+ },[snap,demo]);
  const act=async(f:()=>Promise<void>)=>{if(busy)return;working(true);say('');try{await f();refresh(n=>n+1)}catch(e){say(messages[String(e)]??'操作未完成，请刷新后核对。')}finally{working(false)}};
  const ticks=Number(seconds),valid=/^\d+$/.test(seconds)&&Number.isSafeInteger(ticks);
  return <section className="mx-auto max-w-2xl p-8"><header className="text-sm font-semibold text-teal-800">CODEX PACER · 本地开发版</header>
