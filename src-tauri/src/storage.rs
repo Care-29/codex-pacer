@@ -91,7 +91,7 @@ impl Store {
                     .0;
                 tx.execute_batch(ddl)?;
             }
-            1 | 2 => {
+            1..=3 => {
                 tx.prepare("SELECT account_key,task_id,target_id,version,body FROM tasks LIMIT 0")?;
                 tx.prepare(RECOVER)?;
             }
@@ -101,6 +101,10 @@ impl Store {
             tx.execute_batch(include_str!("../sql/0002_plans.sql"))?;
         }
         tx.prepare("SELECT seq,kind,due,cycle,enqueue,paused FROM plans LIMIT 0")?;
+        if version < 3 {
+            tx.execute_batch(include_str!("../sql/0003_guard.sql"))?;
+        }
+        tx.prepare("SELECT version,rules,state FROM guard_settings LIMIT 0")?;
         tx.commit()?;
         Ok(Self { db })
     }

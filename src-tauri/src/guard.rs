@@ -3,21 +3,23 @@
 use crate::scheduler::Window;
 use crate::{Error, Result};
 use std::collections::{HashMap, HashSet};
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord,
+)]
 pub enum Action {
     Notify,
     Alert,
     Countdown,
     Stop,
 }
-#[derive(Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct Level {
     pub window: Window,
     pub id: u32,
     pub threshold: f64,
     pub action: Action,
 }
-#[derive(Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct Rule {
     pub revision: u64,
     pub days: u8,
@@ -81,14 +83,14 @@ pub struct Reading {
     pub cycle: u64,
     pub remaining: f64,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Key {
     pub rule: u64,
     pub window: Window,
     pub cycle: u64,
     pub threshold: u32,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Response {
     Allow,
     SnoozeUntil(i64),
@@ -244,5 +246,161 @@ impl Guard {
             out.deadline = None;
         }
         out
+    }
+}
+
+use crate::{Epoch, Runtime};
+use rusqlite::{params, OptionalExtension, TransactionBehavior};
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Saved {
+    epoch: Epoch,
+    responses: Vec<(Key, Response)>,
+    windows: Vec<(Window, u64)>,
+    stopped: Vec<Key>,
+    announced: Vec<Key>,
+    pending: Vec<(Key, i64)>,
+}
+impl Guard {
+    fn save(&self, e: &Epoch) -> Result<String> {
+        serde_json::to_string(&Saved {
+            epoch: e.clone(),
+            responses: self.responses.iter().map(|(k, r)| (*k, *r)).collect(),
+            windows: self.window_allows.iter().copied().collect(),
+            stopped: self.stopped.iter().copied().collect(),
+            announced: self.announced.iter().copied().collect(),
+            pending: self.pending.iter().map(|(k, v)| (*k, *v)).collect(),
+        })
+        .map_err(|_| Error::Storage)
+    }
+    fn restore(s: Option<&str>, e: &Epoch) -> Result<Self> {
+        let Some(s) = s else {
+            return Ok(Self::default());
+        };
+        let saved: Saved = serde_json::from_str(s).map_err(|_| Error::Storage)?;
+        let same = saved.epoch == *e;
+        Ok(Self {
+            responses: saved.responses.into_iter().collect(),
+            window_allows: saved.windows.into_iter().collect(),
+            stopped: saved.stopped.into_iter().collect(),
+            announced: if same {
+                saved.announced.into_iter().collect()
+            } else {
+                HashSet::new()
+            },
+            pending: if same {
+                saved.pending.into_iter().collect()
+            } else {
+                HashMap::new()
+            },
+            active: HashSet::new(),
+        })
+    }
+}
+#[derive(Clone, Copy)]
+pub struct Observation {
+    pub minute_of_week: usize,
+    pub now: i64,
+    pub five: Option<Reading>,
+    pub week: Option<Reading>,
+    pub work_or_request: bool,
+    pub countdown_secs: u32,
+}
+impl Runtime {
+    pub fn guard_rules(&self, e: &Epoch) -> Result<(i64, Vec<Rule>)> {
+        let k = self.authorize(e)?;
+        let row: Option<(i64, String)> = self
+            .store
+            .db
+            .query_row(
+                "SELECT version,rules FROM guard_settings WHERE account_key=?",
+                [k],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        match row {
+            None => Ok((0, vec![])),
+            Some((v, json)) => Ok((v, serde_json::from_str(&json).map_err(|_| Error::Storage)?)),
+        }
+    }
+    /// Replacing a configuration intentionally revokes old per-threshold decisions.
+    pub fn set_guard_rules(&mut self, e: &Epoch, expected: i64, rules: Vec<Rule>) -> Result<i64> {
+        let k = self.authorize(e)?.to_owned();
+        if rules.len() > 128 || rules.iter().any(|r| r.levels.len() > 64) {
+            return Err(Error::Invalid);
+        }
+        let json = serde_json::to_string(&rules).map_err(|_| Error::Invalid)?;
+        Policy::new(rules)?;
+        let next = expected.checked_add(1).ok_or(Error::Invalid)?;
+        let tx = self
+            .store
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let old: Option<i64> = tx
+            .query_row(
+                "SELECT version FROM guard_settings WHERE account_key=?",
+                [&k],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if old.unwrap_or(0) != expected {
+            return Err(Error::Conflict);
+        }
+        tx.execute("INSERT INTO guard_settings(account_key,version,rules) VALUES(?,?,?) ON CONFLICT(account_key) DO UPDATE SET version=excluded.version,rules=excluded.rules,state=NULL",params![k,next,json])?;
+        tx.commit()?;
+        Ok(next)
+    }
+    /// Re-evaluate a fresh, account-bound observation immediately before persisting
+    /// any acknowledgement. An outdated UI version or inactive alert cannot waive a rule.
+    pub fn guard_check(
+        &mut self,
+        e: &Epoch,
+        o: Observation,
+        reply: Option<(i64, Key, Response)>,
+    ) -> Result<Outcome> {
+        let k = self.authorize(e)?.to_owned();
+        let tx = self
+            .store
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let row: Option<(i64, String, Option<String>)> = tx
+            .query_row(
+                "SELECT version,rules,state FROM guard_settings WHERE account_key=?",
+                [&k],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let has_rule = row.is_some();
+        let (v, rules, raw) = row.unwrap_or((0, "[]".into(), None));
+        let p = Policy::new(serde_json::from_str(&rules).map_err(|_| Error::Storage)?)?;
+        let mut g = Guard::restore(raw.as_deref(), e)?;
+        let evaluate = |g: &mut Guard| {
+            g.evaluate(
+                &p,
+                o.minute_of_week,
+                o.now,
+                o.five,
+                o.week,
+                o.work_or_request,
+                o.countdown_secs,
+            )
+        };
+        let mut result = evaluate(&mut g);
+        if let Some((version, key, command)) = reply {
+            if version != v {
+                return Err(Error::Stale);
+            }
+            g.respond(key, command, o.now)?;
+            result = evaluate(&mut g);
+        }
+        if has_rule {
+            let data = g.save(e)?;
+            tx.execute(
+                "UPDATE guard_settings SET state=? WHERE account_key=?",
+                params![data, k],
+            )?;
+        }
+        tx.commit()?;
+        Ok(result)
     }
 }

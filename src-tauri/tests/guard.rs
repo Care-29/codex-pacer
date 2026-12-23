@@ -134,3 +134,83 @@ fn no_rules_still_respects_hard_exhaustion_and_bad_data() {
             .pause_new
     );
 }
+
+#[test]
+fn persisted_waivers_are_partitioned_versioned_and_cycle_limited() {
+    use codex_pacer_core::{Error, Runtime, Store};
+    use tempfile::tempdir;
+    let tmp = tempdir().unwrap();
+    let path = tmp.path().join("pacer");
+    let mk = || Runtime::new(Store::open_private(&path).unwrap());
+    let bind = |r: &mut Runtime, k| {
+        let p = r.observe_desktop(true);
+        let e = r.confirm_identity(&p, k).unwrap();
+        r.finish_sync(&e).unwrap();
+        e
+    };
+    let mut r = mk();
+    let e = bind(&mut r, "A");
+    let v = r.set_guard_rules(&e, 0, vec![rule()]).unwrap();
+    let mut o = Observation {
+        minute_of_week: 1,
+        now: 10,
+        five: rd(1, 19.),
+        week: rd(5, 80.),
+        work_or_request: true,
+        countdown_secs: 30,
+    };
+    let first = r.guard_check(&e, o, None).unwrap();
+    assert_eq!(first.deadline, Some(40));
+    let key = first.active[0];
+    assert!(r
+        .guard_check(&e, o, Some((v - 1, key, Response::Allow)))
+        .is_err());
+    assert!(
+        !r.guard_check(&e, o, Some((v, key, Response::Allow)))
+            .unwrap()
+            .pause_new
+    );
+    drop(r);
+    let mut r = mk();
+    let b = bind(&mut r, "B");
+    assert!(r.guard_rules(&b).unwrap().1.is_empty());
+    let e = bind(&mut r, "A");
+    assert!(!r.guard_check(&e, o, None).unwrap().pause_new);
+    o.five = rd(2, 19.);
+    assert!(r.guard_check(&e, o, None).unwrap().pause_new);
+    assert!(matches!(
+        r.set_guard_rules(&e, 0, vec![]),
+        Err(Error::Conflict)
+    ));
+    o.five = rd(2, 0.);
+    let out = r.guard_check(&e, o, None).unwrap();
+    assert!(out.stopped && out.exhausted);
+}
+#[test]
+fn previous_binding_countdown_must_not_fire_after_return() {
+    use codex_pacer_core::{Runtime, Store};
+    let mut r = Runtime::new(Store::memory().unwrap());
+    let bind = |r: &mut Runtime| {
+        let p = r.observe_desktop(true);
+        let e = r.confirm_identity(&p, "A").unwrap();
+        r.finish_sync(&e).unwrap();
+        e
+    };
+    let a = bind(&mut r);
+    r.set_guard_rules(&a, 0, vec![rule()]).unwrap();
+    let mut o = Observation {
+        minute_of_week: 1,
+        now: 0,
+        five: rd(1, 15.),
+        week: rd(1, 99.),
+        work_or_request: true,
+        countdown_secs: 30,
+    };
+    assert_eq!(r.guard_check(&a, o, None).unwrap().deadline, Some(30));
+    let b = bind(&mut r);
+    o.now = 90;
+    assert!(r.guard_check(&a, o, None).is_err());
+    let x = r.guard_check(&b, o, None).unwrap();
+    assert_eq!(x.deadline, Some(120));
+    assert!(!x.stopped);
+}

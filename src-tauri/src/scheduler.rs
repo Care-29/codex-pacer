@@ -1,7 +1,7 @@
 //! Pure M2 planner. Never drives Codex or creates reservations on its own.
 //! Inputs belong to one validated snapshot; a caller must re-check before sending.
 use crate::{Error, Result};
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Window {
     FiveHours,
     Week,
