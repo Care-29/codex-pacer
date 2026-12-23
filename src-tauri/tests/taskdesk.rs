@@ -185,3 +185,18 @@ fn missed_requires_own_confirmation() {
         ["t"]
     );
 }
+
+#[test]
+fn stale_absolute_review_does_not_become_an_immediate_send() {
+    use codex_pacer_core::{fixture::At, plans::Deadline};
+    let (mut r, e) = core();
+    let task = doc("old", When::At { at: 100 }, None);
+    assert!(r.save_fixture_task(&e, task, 101, true).is_err());
+    assert!(r.snapshot().unwrap().tasks.is_empty());
+    r.create(&e, "draft", "演示对话-A", "synthetic").unwrap();
+    assert!(r
+        .schedule(&e, "draft", 1, Deadline::At { at: 100 }, false, &At(101))
+        .is_err());
+    assert!(r.plans(&e).unwrap().is_empty());
+    assert_eq!(r.snapshot().unwrap().tasks[0].version, 1);
+}

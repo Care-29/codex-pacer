@@ -9,6 +9,7 @@ async function until(fn:()=>Promise<boolean>){for(let i=0;i<75;i++){if(await fn(
 export async function smoke(ep:string){
  const mark=(stage:number)=>invoke("smoke_mark",{stage});await mark(0);
  if(!document.querySelector('textarea')||!document.querySelector('[aria-label="额度保护"]'))throw Error('editor or guard UI missing');
+ if(document.querySelector('[aria-label="只读额度"]'))throw Error('manual live read visible in fixture');
  // Exercise React event handlers in the real embedded WKWebView before the IPC stress path.
  const button=(s:string)=>Array.from(document.querySelectorAll('button')).find(b=>b.textContent===s);
  for(const mode of [0,2,1]){await invoke('set_capsule_prefs',{value:mode});if(await invoke('capsule_prefs')!==mode)throw Error('capsule mode');}await until(()=>invoke<boolean>('capsule_smoke'));
@@ -25,6 +26,10 @@ export async function smoke(ep:string){
  await until(async()=>!!button('保存草稿')&&!button('保存草稿')!.disabled);area.blur();window.dispatchEvent(new CustomEvent('pacer-new-draft',{detail:true}));await until(async()=>area.value==='widget smoke draft');button('保存草稿')!.click();await until(async()=>!!button('确认保存'));const preview=document.querySelector('[aria-label="保存前确认"]');if(!preview?.textContent?.includes('商品调研 / 方案复核 · 03')||!preview.textContent.includes('widget smoke draft')||(await api.snapshot()).tasks.some(t=>t.preview==='widget smoke draft'))throw Error('premature save');
  button('确认保存')!.click();await until(async()=>(await api.snapshot()).tasks.some(x=>x.preview==='widget smoke draft'));
  await mark(3);const widget=(await api.snapshot()).tasks.find(x=>x.preview==='widget smoke draft')!;if(widget.target!=='fixture-thread-03')throw Error('retargeted');await api.remove(ep,widget);
+ let pastRejected=false;
+ try{await fixture.save(ep,'past-review',null,'演示对话-A','synthetic',{kind:'at',at:Math.floor(Date.now()/1000)-60},false)}
+ catch(e){pastRejected=String(e)==='invalid_input'}
+ if(!pastRejected||(await api.snapshot()).tasks.some(t=>t.id==='past-review'))throw Error('expired date submitted');
  const sample=await fixture.report(ep);if(!sample?.quota.usable||!sample.quota.five_reset)throw Error('missing reset');let refused=false;try{await fixture.save(ep,'reset-review',null,'演示对话-A','synthetic',{kind:'five'},false,false,sample.quota.five_reset-1)}catch(e){refused=String(e)==='reset_changed_review_again'}if(!refused||(await api.snapshot()).tasks.some(t=>t.id==='reset-review'))throw Error('stale review was accepted');
  await fixture.save(ep,'smoke-synthetic',null,'演示对话-A','synthetic',{kind:'after',seconds:60},false);
  await until(async()=>(await powerApi.read()).held);await powerApi.set(false);if((await powerApi.read()).held)throw Error('idle assertion not released');await powerApi.set(true);

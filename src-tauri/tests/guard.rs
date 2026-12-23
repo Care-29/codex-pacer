@@ -35,6 +35,22 @@ fn rd(c: u64, n: f64) -> Option<Reading> {
         remaining: n,
     })
 }
+fn sample(
+    minute_of_week: usize,
+    now: i64,
+    five: Option<Reading>,
+    week: Option<Reading>,
+    work_or_request: bool,
+) -> Observation {
+    Observation {
+        minute_of_week,
+        now,
+        five,
+        week,
+        work_or_request,
+        countdown_secs: 30,
+    }
+}
 #[test]
 fn cross_midnight_overlap_and_adjacent_intervals() {
     let mut f = rule();
@@ -51,7 +67,7 @@ fn cross_midnight_overlap_and_adjacent_intervals() {
     s.start = 120;
     let p = Policy::new(vec![f, s]).unwrap();
     let mut g = Guard::default();
-    let eval = |g: &mut Guard, n| g.evaluate(&p, n, 0, rd(1, 9.), rd(3, 90.), true, 30);
+    let eval = |g: &mut Guard, n| g.evaluate(&p, sample(n, 0, rd(1, 9.), rd(3, 90.), true));
     assert_eq!(eval(&mut g, 5 * 1440 + 119).active[0].rule, 1);
     assert_eq!(eval(&mut g, 5 * 1440 + 120).active[0].rule, 2);
     assert!(!eval(&mut g, 5 * 1440 + 180).pause_new);
@@ -60,7 +76,7 @@ fn cross_midnight_overlap_and_adjacent_intervals() {
 fn no_work_prevents_countdown_until_request_and_no_repeat() {
     let p = Policy::new(vec![rule()]).unwrap();
     let mut g = Guard::default();
-    let eval = |g: &mut Guard, t, w| g.evaluate(&p, 720, t, rd(1, 20.), rd(1, 90.), w, 30);
+    let eval = |g: &mut Guard, t, w| g.evaluate(&p, sample(720, t, rd(1, 20.), rd(1, 90.), w));
     let idle = eval(&mut g, 0, false);
     assert!(idle.pause_new);
     assert!(idle.notify.is_empty());
@@ -77,18 +93,18 @@ fn no_work_prevents_countdown_until_request_and_no_repeat() {
 fn threshold_release_never_waives_lower_or_other_window() {
     let p = Policy::new(vec![rule()]).unwrap();
     let mut g = Guard::default();
-    let a = g.evaluate(&p, 0, 0, rd(1, 19.), rd(1, 90.), true, 30);
+    let a = g.evaluate(&p, sample(0, 0, rd(1, 19.), rd(1, 90.), true));
     g.respond(a.active[0], Response::Allow, 0).unwrap();
     assert!(
-        !g.evaluate(&p, 0, 1, rd(1, 19.), rd(1, 90.), true, 30)
+        !g.evaluate(&p, sample(0, 1, rd(1, 19.), rd(1, 90.), true))
             .pause_new
     );
-    let b = g.evaluate(&p, 0, 2, rd(1, 10.), rd(5, 4.), true, 30);
+    let b = g.evaluate(&p, sample(0, 2, rd(1, 10.), rd(5, 4.), true));
     assert!(b.stopped);
     assert_eq!(b.active.len(), 2);
     let five = *b.active.iter().find(|k| k.window == FiveHours).unwrap();
     g.respond(five, Response::AllowWindow, 2).unwrap();
-    let c = g.evaluate(&p, 0, 3, rd(2, 99.), rd(5, 4.), true, 30);
+    let c = g.evaluate(&p, sample(0, 3, rd(2, 99.), rd(5, 4.), true));
     assert!(c.stopped);
     assert_eq!(c.active[0].window, Week);
 }
@@ -96,23 +112,23 @@ fn threshold_release_never_waives_lower_or_other_window() {
 fn snooze_expires_and_stale_data_cancels_countdown() {
     let p = Policy::new(vec![rule()]).unwrap();
     let mut g = Guard::default();
-    let a = g.evaluate(&p, 0, 0, rd(1, 20.), rd(1, 99.), true, 30);
+    let a = g.evaluate(&p, sample(0, 0, rd(1, 20.), rd(1, 99.), true));
     g.respond(a.active[0], Response::SnoozeUntil(900), 0)
         .unwrap();
     assert!(
-        !g.evaluate(&p, 0, 899, rd(1, 20.), rd(1, 99.), true, 30)
+        !g.evaluate(&p, sample(0, 899, rd(1, 20.), rd(1, 99.), true))
             .pause_new
     );
     assert_eq!(
-        g.evaluate(&p, 0, 900, rd(1, 20.), rd(1, 99.), true, 30)
+        g.evaluate(&p, sample(0, 900, rd(1, 20.), rd(1, 99.), true))
             .deadline,
         Some(930)
     );
-    let x = g.evaluate(&p, 0, 929, None, rd(1, 99.), true, 30);
+    let x = g.evaluate(&p, sample(0, 929, None, rd(1, 99.), true));
     assert!(x.stale && x.pause_new && !x.stopped);
     assert!(g.respond(a.active[0], Response::Allow, 929).is_err());
     assert_eq!(
-        g.evaluate(&p, 0, 931, rd(1, 20.), rd(1, 99.), true, 30)
+        g.evaluate(&p, sample(0, 931, rd(1, 20.), rd(1, 99.), true))
             .deadline,
         Some(961)
     );
@@ -122,15 +138,15 @@ fn no_rules_still_respects_hard_exhaustion_and_bad_data() {
     let p = Policy::new(vec![]).unwrap();
     let mut g = Guard::default();
     assert!(
-        g.evaluate(&p, 0, 0, rd(1, 0.), rd(2, 99.), false, 30)
+        g.evaluate(&p, sample(0, 0, rd(1, 0.), rd(2, 99.), false))
             .exhausted
     );
     assert!(
-        g.evaluate(&p, 0, 0, rd(1, f64::NAN), rd(2, 99.), false, 30)
+        g.evaluate(&p, sample(0, 0, rd(1, f64::NAN), rd(2, 99.), false))
             .stale
     );
     assert!(
-        !g.evaluate(&p, 0, 0, rd(1, 0.001), rd(2, 99.), false, 30)
+        !g.evaluate(&p, sample(0, 0, rd(1, 0.001), rd(2, 99.), false))
             .pause_new
     );
 }

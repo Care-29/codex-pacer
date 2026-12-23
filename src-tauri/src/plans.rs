@@ -53,7 +53,8 @@ impl Runtime {
     ) -> Result<()> {
         let key = self.authorize(e)?.to_owned();
         let (kind, due, cycle) = match input {
-            Deadline::At { at } => ("at", at, None),
+            Deadline::At { at } if at >= 0 && at >= clock.now_seconds() => ("at", at, None),
+            Deadline::At { .. } => return Err(Error::Invalid),
             Deadline::After { seconds } => (
                 "relative",
                 clock

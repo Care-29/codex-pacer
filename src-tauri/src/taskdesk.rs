@@ -66,7 +66,7 @@ impl Runtime {
         }
         let parts = match &d.when {
             When::Draft | When::Keep => None,
-            When::At { at } if *at >= 0 => Some(("at", *at, None)),
+            When::At { at } if *at >= now => Some(("at", *at, None)),
             When::After { seconds } => Some((
                 "relative",
                 now.checked_add(i64::try_from(*seconds).map_err(|_| Error::Invalid)?)

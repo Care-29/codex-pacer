@@ -184,16 +184,15 @@ impl Guard {
     }
     /// Inputs are the *fresh* per-window readings, or None if missing/too old.
     /// minute_of_week is already localized (Monday 00:00=0) by the clock adapter.
-    pub fn evaluate(
-        &mut self,
-        policy: &Policy,
-        minute_of_week: usize,
-        now: i64,
-        five: Option<Reading>,
-        week: Option<Reading>,
-        work_or_request: bool,
-        countdown_secs: u32,
-    ) -> Outcome {
+    pub fn evaluate(&mut self, policy: &Policy, observation: Observation) -> Outcome {
+        let Observation {
+            minute_of_week,
+            now,
+            five,
+            week,
+            work_or_request,
+            countdown_secs,
+        } = observation;
         let mut out = Outcome {
             current_rule: policy
                 .minutes
@@ -374,15 +373,7 @@ impl Runtime {
         let (rules, saved) = row.unwrap_or(("[]".into(), None));
         let policy = Policy::new(serde_json::from_str(&rules).map_err(|_| Error::Storage)?)?;
         let mut temp = Guard::restore(saved.as_deref(), e)?;
-        Ok(temp.evaluate(
-            &policy,
-            o.minute_of_week,
-            o.now,
-            o.five,
-            o.week,
-            o.work_or_request,
-            o.countdown_secs,
-        ))
+        Ok(temp.evaluate(&policy, o))
     }
     pub fn guard_rules(&self, e: &Epoch) -> Result<(i64, Vec<Rule>)> {
         let k = self.authorize(e)?;
@@ -452,24 +443,13 @@ impl Runtime {
         let (v, rules, raw) = row.unwrap_or((0, "[]".into(), None));
         let p = Policy::new(serde_json::from_str(&rules).map_err(|_| Error::Storage)?)?;
         let mut g = Guard::restore(raw.as_deref(), e)?;
-        let evaluate = |g: &mut Guard| {
-            g.evaluate(
-                &p,
-                o.minute_of_week,
-                o.now,
-                o.five,
-                o.week,
-                o.work_or_request,
-                o.countdown_secs,
-            )
-        };
-        let mut result = evaluate(&mut g);
+        let mut result = g.evaluate(&p, o);
         if let Some((version, key, command)) = reply {
             if version != v {
                 return Err(Error::Stale);
             }
             g.respond(key, command, o.now)?;
-            result = evaluate(&mut g);
+            result = g.evaluate(&p, o);
         }
         if has_rule {
             let data = g.save(e)?;
