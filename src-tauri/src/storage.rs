@@ -20,7 +20,7 @@ pub struct Attempt {
     pub id: String,
 }
 pub struct Store {
-    db: Connection,
+    pub(super) db: Connection,
 }
 impl Store {
     pub fn memory() -> Result<Self> {
@@ -91,12 +91,16 @@ impl Store {
                     .0;
                 tx.execute_batch(ddl)?;
             }
-            1 => {
+            1 | 2 => {
                 tx.prepare("SELECT account_key,task_id,target_id,version,body FROM tasks LIMIT 0")?;
                 tx.prepare(RECOVER)?;
             }
             _ => return Err(Error::Incompatible),
         }
+        if version < 2 {
+            tx.execute_batch(include_str!("../sql/0002_plans.sql"))?;
+        }
+        tx.prepare("SELECT seq,kind,due,cycle,enqueue,paused FROM plans LIMIT 0")?;
         tx.commit()?;
         Ok(Self { db })
     }

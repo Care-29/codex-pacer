@@ -1,0 +1,191 @@
+//! Persist immutable absolute deadlines. Old v1 drafts do not become runnable.
+use crate::scheduler::{self, BusyPolicy, Clock, Decision, State, Trigger, Window};
+use crate::{Attempt, Epoch, Error, Result, Runtime};
+use rusqlite::{params, TransactionBehavior};
+use serde::{Deserialize, Serialize};
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Deadline {
+    At { at: i64 },
+    After { seconds: u64 },
+    Five { cycle: u64, expected: i64 },
+    Week { cycle: u64, expected: i64 },
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct Plan {
+    pub id: String,
+    pub target: String,
+    pub version: i64,
+    pub due: i64,
+    pub kind: String,
+    pub cycle: Option<u64>,
+    pub queued: bool,
+    pub paused: bool,
+    pub order: i64,
+}
+impl Plan {
+    fn trigger(&self) -> Result<Trigger> {
+        match self.kind.as_str() {
+            "at" | "relative" => Ok(Trigger::At(self.due)),
+            "five" | "week" => Ok(Trigger::Reset {
+                window: if self.kind == "five" {
+                    Window::FiveHours
+                } else {
+                    Window::Week
+                },
+                cycle: self.cycle.ok_or(Error::Storage)?,
+                expected: self.due,
+            }),
+            _ => Err(Error::Storage),
+        }
+    }
+}
+impl Runtime {
+    /// Version changes and plan changes are atomic. A pinned attempt forbids both.
+    pub fn schedule(
+        &mut self,
+        e: &Epoch,
+        id: &str,
+        v: i64,
+        input: Deadline,
+        queued: bool,
+        clock: &impl Clock,
+    ) -> Result<()> {
+        let key = self.authorize(e)?.to_owned();
+        let (kind, due, cycle) = match input {
+            Deadline::At { at } => ("at", at, None),
+            Deadline::After { seconds } => (
+                "relative",
+                clock
+                    .now_seconds()
+                    .checked_add(i64::try_from(seconds).map_err(|_| Error::Invalid)?)
+                    .ok_or(Error::Invalid)?,
+                None,
+            ),
+            Deadline::Five { cycle, expected } => (
+                "five",
+                expected,
+                Some(i64::try_from(cycle).map_err(|_| Error::Invalid)?),
+            ),
+            Deadline::Week { cycle, expected } => (
+                "week",
+                expected,
+                Some(i64::try_from(cycle).map_err(|_| Error::Invalid)?),
+            ),
+        };
+        let tx = self
+            .store
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        bump(&tx, &key, id, v)?;
+        tx.execute("INSERT INTO plans(account_key,task_id,kind,due,cycle,enqueue) VALUES(?,?,?,?,?,?) ON CONFLICT(account_key,task_id) DO UPDATE SET kind=excluded.kind,due=excluded.due,cycle=excluded.cycle,enqueue=excluded.enqueue",params![key,id,kind,due,cycle,queued])?;
+        tx.commit()?;
+        Ok(())
+    }
+    pub fn pause_plan(&mut self, e: &Epoch, id: &str, v: i64, paused: bool) -> Result<()> {
+        let key = self.authorize(e)?.to_owned();
+        let tx = self
+            .store
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        bump(&tx, &key, id, v)?;
+        if tx.execute(
+            "UPDATE plans SET paused=? WHERE account_key=? AND task_id=?",
+            params![paused, key, id],
+        )? != 1
+        {
+            return Err(Error::Conflict);
+        }
+        tx.commit()?;
+        Ok(())
+    }
+    pub fn plans(&self, e: &Epoch) -> Result<Vec<Plan>> {
+        let key = self.authorize(e)?;
+        let mut st=self.store.db.prepare("SELECT t.task_id,t.target_id,t.version,p.due,p.kind,p.cycle,p.enqueue,p.paused,p.seq FROM tasks t JOIN plans p USING(account_key,task_id) WHERE t.account_key=? ORDER BY p.due,p.seq")?;
+        let rows = st.query_map([key], |r| {
+            Ok(Plan {
+                id: r.get(0)?,
+                target: r.get(1)?,
+                version: r.get(2)?,
+                due: r.get(3)?,
+                kind: r.get(4)?,
+                cycle: r.get(5)?,
+                queued: r.get(6)?,
+                paused: r.get(7)?,
+                order: r.get(8)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+    /// The simulated adapter is consulted by ID, not display name. If it cannot
+    /// establish the identity/target it returns Target::Unverified. Never sends.
+    pub fn review(
+        &self,
+        e: &Epoch,
+        clock: &impl Clock,
+        mut observe: impl FnMut(&Plan) -> State,
+    ) -> Result<Vec<(Plan, Decision)>> {
+        let k = self.authorize(e)?;
+        let plans = self.plans(e)?;
+        let mut result = Vec::new();
+        for p in plans {
+            let mut state = observe(&p);
+            state.manual_pause |= p.paused;
+            state.unresolved |= self.store.db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM open_attempts WHERE account_key=? AND target_id=?)",
+                params![k, p.target],
+                |r| r.get::<_, bool>(0),
+            )?;
+            let d = scheduler::evaluate(
+                clock,
+                p.trigger()?,
+                if p.queued {
+                    BusyPolicy::NativeQueue
+                } else {
+                    BusyPolicy::Wait
+                },
+                state,
+            );
+            result.push((p, d));
+        }
+        result.sort_by_key(|(p, d)| {
+            (
+                match d {
+                    Decision::Eligible(at) => *at,
+                    _ => p.due,
+                },
+                p.order,
+            )
+        });
+        Ok(result)
+    }
+    /// Single caller serializes the coordinator. The durable claim is still checked
+    /// with exact version and target if another connection has edited the plan.
+    pub fn reserve_next(
+        &self,
+        e: &Epoch,
+        clock: &impl Clock,
+        observe: impl FnMut(&Plan) -> State,
+    ) -> Result<Option<Attempt>> {
+        let candidates = self.review(e, clock, observe)?;
+        for (p, d) in candidates {
+            if matches!(d, Decision::Eligible(_)) {
+                return self.reserve(e, &p.id, &p.target, p.version).map(Some);
+            }
+        }
+        Ok(None)
+    }
+}
+fn bump(tx: &rusqlite::Transaction<'_>, key: &str, id: &str, v: i64) -> Result<()> {
+    match tx.execute(
+        "UPDATE tasks SET version=version+1 WHERE account_key=? AND task_id=? AND version=?",
+        params![key, id, v],
+    ) {
+        Ok(1) => Ok(()),
+        Ok(_) => Err(Error::Conflict),
+        Err(e) if e.sqlite_error_code() == Some(rusqlite::ErrorCode::ConstraintViolation) => {
+            Err(Error::Conflict)
+        }
+        Err(_) => Err(Error::Storage),
+    }
+}
