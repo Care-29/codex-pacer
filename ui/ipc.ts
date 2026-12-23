@@ -9,3 +9,10 @@ export const api = {
   edit:(epoch:string,t:Task,target:string,body:string)=>invoke<void>('edit_task',{epoch,id:t.id,version:t.version,target,body}),
   remove:(epoch:string,t:Task)=>invoke<void>('remove_task',{epoch,id:t.id,version:t.version}),
 };
+export type Plan = {id:string;target:string;version:number;due:number;kind:string;cycle:number|null;queued:boolean;paused:boolean;order:number};
+export const plansApi={
+  demo:()=>invoke<boolean>('demo_enabled'),
+  list:(epoch:string)=>invoke<Plan[]>('get_plans',{epoch}),
+  schedule:(epoch:string,t:Task,seconds:number)=>invoke<void>('schedule',{epoch,id:t.id,version:t.version,deadline:{kind:'after',seconds},queued:false}),
+  pause:(epoch:string,t:Task,paused:boolean)=>invoke<void>('pause_plan',{epoch,id:t.id,version:t.version,paused}),
+};

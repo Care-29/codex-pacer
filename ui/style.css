@@ -1,1 +1,3 @@
 @import "tailwindcss" source(none); @source "./"; @source "../index.html"; :root { font-family: system-ui,sans-serif; color: #142c2a; background: #f9faf7; }
+button, select, input, textarea { border:1px solid #8da9a4;border-radius:.4rem;padding:.3rem .65rem;margin:.3rem .3rem .3rem 0; }
+button {cursor:pointer} button:disabled{opacity:.45;cursor:default} label,textarea{display:block}fieldset{margin-top:1rem}li{padding:.5rem 0;border-top:1px solid #dae4e1}

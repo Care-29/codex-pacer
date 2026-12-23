@@ -3,6 +3,66 @@ use std::sync::Mutex;
 use tauri::{Manager, State};
 
 struct Core(Mutex<Runtime>);
+struct Demo(bool);
+struct Now(i64);
+impl codex_pacer_core::scheduler::Clock for Now {
+    fn now_seconds(&self) -> i64 {
+        self.0
+    }
+}
+#[tauri::command]
+fn demo_enabled(demo: State<'_, Demo>) -> bool {
+    demo.0
+}
+#[tauri::command]
+fn get_plans(
+    state: State<'_, Core>,
+    epoch: Epoch,
+) -> Result<Vec<codex_pacer_core::plans::Plan>, &'static str> {
+    state
+        .0
+        .lock()
+        .map_err(|_| "core_unavailable")?
+        .plans(&epoch)
+        .map_err(code)
+}
+#[tauri::command]
+fn schedule(
+    state: State<'_, Core>,
+    epoch: Epoch,
+    id: String,
+    version: i64,
+    deadline: codex_pacer_core::plans::Deadline,
+    queued: bool,
+) -> Result<(), &'static str> {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| "invalid_clock")?
+        .as_secs();
+    let now = Now(i64::try_from(now).map_err(|_| "invalid_clock")?);
+    state
+        .0
+        .lock()
+        .map_err(|_| "core_unavailable")?
+        .schedule(&epoch, &id, version, deadline, queued, &now)
+        .map_err(code)
+}
+#[tauri::command]
+fn pause_plan(
+    state: State<'_, Core>,
+    epoch: Epoch,
+    id: String,
+    version: i64,
+    paused: bool,
+) -> Result<(), &'static str> {
+    state
+        .0
+        .lock()
+        .map_err(|_| "core_unavailable")?
+        .pause_plan(&epoch, &id, version, paused)
+        .map_err(code)
+}
 fn code(e: Error) -> &'static str {
     match e {
         Error::Stale => "stale_binding",
@@ -77,13 +137,29 @@ fn remove_task(
         .map_err(code)
 }
 fn main() {
+    let demo = std::env::args().skip(1).any(|s| s == "--demo");
     tauri::Builder::default()
-        .setup(|app| {
-            let base = app.path().app_local_data_dir()?;
-            std::fs::create_dir_all(&base)?;
-            let store = Store::open_private(&base.join("private"))
-                .map_err(|e| std::io::Error::other(code(e)))?;
-            app.manage(Core(Mutex::new(Runtime::new(store))));
+        .manage(Demo(demo))
+        .setup(move |app| {
+            let store = if demo {
+                Store::memory()
+            } else {
+                let base = app.path().app_local_data_dir()?;
+                std::fs::create_dir_all(&base)?;
+                Store::open_private(&base.join("private"))
+            }
+            .map_err(|e| std::io::Error::other(code(e)))?;
+            let mut runtime = Runtime::new(store);
+            if demo {
+                let probe = runtime.observe_desktop(true);
+                let epoch = runtime
+                    .confirm_identity(&probe, "fixture-only")
+                    .map_err(|e| std::io::Error::other(code(e)))?;
+                runtime
+                    .finish_sync(&epoch)
+                    .map_err(|e| std::io::Error::other(code(e)))?;
+            }
+            app.manage(Core(Mutex::new(runtime)));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -91,7 +167,11 @@ fn main() {
             get_body,
             create_task,
             edit_task,
-            remove_task
+            remove_task,
+            demo_enabled,
+            get_plans,
+            schedule,
+            pause_plan
         ])
         .run(tauri::generate_context!())
         .expect("Pacer desktop initialization failed");
@@ -111,7 +191,11 @@ mod tests {
                 get_body,
                 create_task,
                 edit_task,
-                remove_task
+                remove_task,
+                demo_enabled,
+                get_plans,
+                schedule,
+                pause_plan
             ])
             .build(mock_context(noop_assets()))
             .unwrap();
@@ -153,6 +237,18 @@ mod tests {
         assert_eq!(
             invoke("get_body", json!({"id":"fixture","epoch":a["epoch"]})).unwrap(),
             json!("synthetic")
+        );
+        invoke("schedule",json!({"id":"fixture","version":1,"epoch":a["epoch"],"deadline":{"kind":"after","seconds":30},"queued":false})).unwrap();
+        let plans = invoke("get_plans", json!({"epoch":a["epoch"]})).unwrap();
+        assert_eq!(plans[0]["kind"], "relative");
+        invoke(
+            "pause_plan",
+            json!({"id":"fixture","version":2,"epoch":a["epoch"],"paused":true}),
+        )
+        .unwrap();
+        assert_eq!(
+            invoke("get_plans", json!({"epoch":a["epoch"]})).unwrap()[0]["paused"],
+            true
         );
         bind("B");
         let b = invoke("get_snapshot", json!({})).unwrap();
