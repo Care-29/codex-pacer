@@ -3,6 +3,8 @@ use std::sync::Mutex;
 use tauri::{Manager, State};
 
 mod background;
+mod power;
+use power::{idle_status, set_idle};
 mod guarddesk;
 mod saved_lock;
 use guarddesk::{
@@ -192,6 +194,10 @@ fn main() {
     }
     tauri::Builder::default()
         .manage(Demo(demo))
+        .manage(power::Power(Mutex::new(power::Idle::new(
+            demo,
+            !demo || persistent,
+        ))))
         .manage(background::Service(Mutex::new(background::Host::default())))
         .on_window_event(move |window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -264,6 +270,7 @@ fn main() {
                 }
             }
             app.manage(Core(Mutex::new(runtime)));
+            power::observe(app.handle().clone());
             if demo {
                 background::start(app.handle().clone(), epoch, bg_smoke);
             }
@@ -300,11 +307,28 @@ fn main() {
             fixture_set_rules,
             fixture_set_inputs,
             fixture_guard_reply,
-            fixture_enable_notifications
+            fixture_enable_notifications,
+            idle_status,
+            set_idle
         ])
         .build(ctx)
         .expect("Pacer desktop initialization failed")
-        .run(|app, event| {
+        .run(move |app, event| {
+            if let tauri::RunEvent::ExitRequested { api, .. } = &event {
+                let pending = app
+                    .try_state::<Core>()
+                    .and_then(|c| c.0.lock().ok()?.has_unfinished().ok())
+                    .unwrap_or(true);
+                if !smoke && !bg_smoke && pending && !power::confirm_quit() {
+                    api.prevent_exit();
+                    return;
+                }
+                if let Some(power) = app.try_state::<power::Power>() {
+                    if let Ok(mut p) = power.0.lock() {
+                        p.update(false);
+                    }
+                }
+            }
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = event {
                 if let Some(w) = app.get_webview_window("main") {

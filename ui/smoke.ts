@@ -1,6 +1,6 @@
 import {fixture} from './fixture';
 import {guards,type Rule} from './guards';
-import {api,plansApi} from './ipc';
+import {api,plansApi,powerApi} from './ipc';
 const nap=(n:number)=>new Promise(r=>setTimeout(r,n));
 async function until(fn:()=>Promise<boolean>){for(let i=0;i<75;i++){if(await fn())return;await nap(100)}throw Error('fixture timeout')}
 export async function smoke(ep:string){
@@ -15,6 +15,7 @@ export async function smoke(ep:string){
  await until(async()=>!!button('保存草稿')&&!button('保存草稿')!.disabled);button('保存草稿')!.click();await until(async()=>(await api.snapshot()).tasks.some(x=>x.preview==='widget smoke draft'));
  const widget=(await api.snapshot()).tasks.find(x=>x.preview==='widget smoke draft')!;await api.remove(ep,widget);
  await fixture.save(ep,'smoke-synthetic',null,'演示对话-A','synthetic',{kind:'after',seconds:60},false);
+ await until(async()=>(await powerApi.read()).held);await powerApi.set(false);if((await powerApi.read()).held)throw Error('idle assertion not released');await powerApi.set(true);
  const t=(await api.snapshot()).tasks.find(t=>t.id==='smoke-synthetic');if(!t)throw Error();
  await fixture.action(ep,t,{kind:'copy',new_id:'smoke-copy'});await plansApi.pause(ep,t,true);
  if(!(await plansApi.list(ep)).some(p=>p.id===t.id&&p.paused))throw Error();

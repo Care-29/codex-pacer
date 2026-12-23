@@ -52,6 +52,7 @@ pub fn minute(n: i64) -> Option<usize> {
 pub fn start(app: tauri::AppHandle, epoch: Epoch, bg_smoke: bool) {
     std::thread::spawn(move || {
         loop {
+            let ticket = crate::power::signal().ticket();
             let mut route = None;
             {
                 let host = app.state::<Service>();
@@ -77,6 +78,15 @@ pub fn start(app: tauri::AppHandle, epoch: Epoch, bg_smoke: bool) {
                                 route = crate::guarddesk::prepare(&keys, &rules, &mut h.notice);
                             }
                         }
+                        if let Ok(mut p) = app.state::<crate::power::Power>().0.lock() {
+                            p.update(
+                                h.config.online
+                                    && report
+                                        .rows
+                                        .iter()
+                                        .any(|x| crate::power::automatic(&x.state)),
+                            );
+                        }
                         h.error = false;
                         h.latest = Some(report);
                         if done {
@@ -86,6 +96,9 @@ pub fn start(app: tauri::AppHandle, epoch: Epoch, bg_smoke: bool) {
                         }
                     }
                     Err(_) => {
+                        if let Ok(mut p) = app.state::<crate::power::Power>().0.lock() {
+                            p.update(false);
+                        }
                         h.latest = None;
                         h.error = true
                     }
@@ -96,7 +109,10 @@ pub fn start(app: tauri::AppHandle, epoch: Epoch, bg_smoke: bool) {
                     crate::guarddesk::deliver(&app, route);
                 }
             }
-            std::thread::sleep(std::time::Duration::from_secs(1));
+            crate::power::signal().wait(ticket);
+        }
+        if let Ok(mut p) = app.state::<crate::power::Power>().0.lock() {
+            p.update(false);
         }
     });
 }

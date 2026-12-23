@@ -59,6 +59,13 @@ impl Runtime {
             account: None,
         }
     }
+    /// Lifecycle boolean only; never exposes another partition's contents or count.
+    pub fn has_unfinished(&self) -> Result<bool> {
+        Ok(self
+            .store
+            .db
+            .query_row("SELECT EXISTS (SELECT 1 FROM tasks)", [], |r| r.get(0))?)
+    }
     fn reset(&mut self, mode: Mode) -> Epoch {
         self.mode = mode;
         self.account = None;

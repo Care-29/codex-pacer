@@ -10,6 +10,12 @@ extern "C" {
 }
 extern "C" fn changed(possible_desktop: i32) {
     if let Some(app) = APP.get() {
+        if let Some(power) = app.try_state::<crate::power::Power>() {
+            if let Ok(mut p) = power.0.lock() {
+                p.update(false);
+            }
+        }
+        crate::power::signal().poke();
         if let Some(core) = app.try_state::<Core>() {
             if let Ok(mut r) = core.0.lock() {
                 r.observe_desktop(possible_desktop != 0);

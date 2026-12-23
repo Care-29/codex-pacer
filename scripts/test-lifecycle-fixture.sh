@@ -7,3 +7,5 @@ trap 'rm -f "$tmp/check"; rmdir "$tmp"' EXIT
 clang -fobjc-arc -fblocks -Wall -Werror -framework AppKit \
   desktop/native/lifecycle.m tests/macos/lifecycle_fixture.m -o "$tmp/check"
 "$tmp/check"
+clang -fobjc-arc -fblocks -Wall -Werror -framework AppKit -framework IOKit desktop/native/power.m tests/macos/power_fixture.m -o "$tmp/check"
+"$tmp/check"
