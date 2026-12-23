@@ -318,6 +318,7 @@ dependencies = [
 name = "codex-pacer-desktop"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "codex-pacer-core",
  "serde_json",
  "tauri",

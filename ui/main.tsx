@@ -1,4 +1,5 @@
 import {useEffect,useState} from 'react';
+import {listen} from '@tauri-apps/api/event';
 import {createRoot} from 'react-dom/client';
 import {api,plansApi,smokeApi,type Snapshot,type Plan} from './ipc';
 import './style.css';
@@ -9,6 +10,13 @@ function App(){
  const [snap,set]=useState<Snapshot|null>(null),[plans,setPlans]=useState<Plan[]>([]),[demo,setDemo]=useState(false);
  const [notice,say]=useState(''),[rev,refresh]=useState(0),[busy,working]=useState(false),[draft,write]=useState('');
  const [seconds,delay]=useState('60'),[target,choose]=useState('演示对话-A');
+ useEffect(()=>{let closed=false,stop:(()=>void)|undefined;
+   (async()=>{if(await plansApi.demo()||closed)return;
+     const unlisten=await listen('pacer-presence-changed',()=>{if(!closed)refresh(n=>n+1)});
+     if(closed){unlisten();return}stop=unlisten;refresh(n=>n+1);
+   })().catch(()=>{if(!closed)say('状态变化提醒不可用，请手动刷新。')});
+   return()=>{closed=true;stop?.()};
+ },[]);
  useEffect(()=>{let active=true;set(null);setPlans([]);(async()=>{
    const [s,d]=await Promise.all([api.snapshot(),plansApi.demo()]);
    const ps=s.mode==='Ready'?await plansApi.list(s.epoch):[];
@@ -30,7 +38,7 @@ function App(){
  const ticks=Number(seconds),valid=/^\d+$/.test(seconds)&&Number.isSafeInteger(ticks);
  return <section className="mx-auto max-w-2xl p-8"><header className="text-sm font-semibold text-teal-800">CODEX PACER · 本地开发版</header>
  <h1 className="mt-5 text-3xl font-semibold">{snap?modes[snap.mode]:'读取状态'}</h1>
- <p className="mt-3 text-stone-600">{demo?'模拟模式：数据仅保存在内存，关闭即清空，不会实际投递。':'未接入真实 Codex 生命周期，不会登录、切号或投递消息。'}</p>
+ <p className="mt-3 text-stone-600">{demo?'模拟模式：数据仅保存在内存，关闭即清空，不会实际投递。':'仅被动检测 Codex 桌面端是否运行，无法确认真实账号，不会登录、切号或投递消息。'}</p>
  <button disabled={busy} onClick={()=>{say('');refresh(n=>n+1)}}>刷新</button>
  {demo&&snap?.mode==='Ready'&&<fieldset disabled={busy}><legend>演示任务</legend>
  <label>目标 <select value={target} onChange={e=>choose(e.target.value)}><option>演示对话-A</option><option>演示对话-B</option></select></label>

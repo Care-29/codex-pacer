@@ -1,0 +1,28 @@
+//! Presence is not identity: the OS may have zero, one or multiple matching
+//! processes. Only Standby / Unbound are reachable from this adapter.
+use super::Core;
+use std::sync::OnceLock;
+use tauri::{Emitter, Manager};
+
+static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
+extern "C" {
+    fn PacerStartDesktopObservation(changed: extern "C" fn(i32));
+}
+extern "C" fn changed(possible_desktop: i32) {
+    if let Some(app) = APP.get() {
+        if let Some(core) = app.try_state::<Core>() {
+            if let Ok(mut r) = core.0.lock() {
+                r.observe_desktop(possible_desktop != 0);
+            }
+        }
+        // No runtime or user data in the event; UI requests a fresh snapshot.
+        let _ = app.emit("pacer-presence-changed", ());
+    }
+}
+pub(super) fn start(app: tauri::AppHandle) {
+    if APP.set(app).is_ok() {
+        // Called synchronously in Tauri's main-thread setup. Native callbacks
+        // are main-queue only and remain valid for the life of this process.
+        unsafe { PacerStartDesktopObservation(changed) };
+    }
+}

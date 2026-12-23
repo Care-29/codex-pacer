@@ -2,6 +2,9 @@ use codex_pacer_core::{Epoch, Error, Runtime, Snapshot, Store};
 use std::sync::Mutex;
 use tauri::{Manager, State};
 
+#[cfg(target_os = "macos")]
+mod lifecycle;
+
 struct Core(Mutex<Runtime>);
 struct Demo(bool);
 struct Smoke(bool);
@@ -198,6 +201,10 @@ fn main() {
                     .map_err(|e| std::io::Error::other(code(e)))?;
             }
             app.manage(Core(Mutex::new(runtime)));
+            #[cfg(target_os = "macos")]
+            if !demo {
+                lifecycle::start(app.handle().clone());
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
