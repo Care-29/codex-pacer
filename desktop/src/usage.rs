@@ -40,6 +40,71 @@ pub fn sanitize(a: &Value, b: &Value, first: &Value, last: &Value, now: i64) -> 
     diagnostic(last, now).map_err(|_| "quota_unavailable")
 }
 
+// Never propagate or log the server's raw error, which can contain private data.
+fn rpc_error(method: &str, error: &Value) -> &'static str {
+    if !matches!(method, "account/read" | "account/rateLimits/read") {
+        return "read_failed";
+    }
+    let status = error["data"]["statusCode"]
+        .as_i64()
+        .or_else(|| error["data"]["httpStatusCode"].as_i64())
+        .or_else(|| error["code"].as_i64());
+    let message = error["message"]
+        .as_str()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let has = |patterns: &[&str]| patterns.iter().any(|s| message.contains(s));
+    let http = |code: &str| {
+        message
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|part| part == code)
+    };
+    if matches!(status, Some(401 | 403))
+        || has(&[
+            "unauthorized",
+            "forbidden",
+            "not logged in",
+            "authentication",
+            "invalid token",
+            "token expired",
+        ])
+        || http("401")
+        || http("403")
+    {
+        "login"
+    } else if status == Some(429) || has(&["too many requests"]) || http("429") {
+        "rate_limited"
+    } else if matches!(status, Some(500..=599)) || has(&["bad gateway", "service unavailable"]) {
+        "service_unavailable"
+    } else if status == Some(408) || has(&["timed out", "timeout", "deadline exceeded"]) {
+        // Distinguish server-returned failure from our own total deadline.
+        // Only fixed method names are classified; never expose the raw response.
+        if method == "account/read" {
+            "read_timeout_account"
+        } else {
+            "read_timeout_quota"
+        }
+    } else if has(&[
+        "econnreset",
+        "econnrefused",
+        "connection reset",
+        "connection refused",
+        "network",
+        "dns",
+        "tls",
+        "certificate",
+        "error sending request",
+        "failed to connect",
+        "proxy",
+    ]) {
+        "network_error"
+    } else if method == "account/read" {
+        "identity_unavailable"
+    } else {
+        "read_failed"
+    }
+}
+
 pub type Rpc<'a> = dyn FnMut(u32, &str, Value) -> Result<Value> + 'a;
 pub fn connected<T>(
     input: &mut impl Write,
@@ -65,9 +130,13 @@ pub fn connected<T>(
             if msg.get("method").is_some() || msg["id"] != id {
                 continue;
             }
-            if msg.get("error").is_some() {
+            if let Some(error) = msg.get("error") {
                 // A queue RPC error is observable but cannot prove non-delivery.
-                return Err(if method == "thread/queue/add" { "queue_rpc_error" } else { "read_failed" });
+                return Err(if method == "thread/queue/add" {
+                    "queue_rpc_error"
+                } else {
+                    rpc_error(method, error)
+                });
             }
             if id == 1 {
                 writeln!(input, "{}", json!({"method":"initialized","params":{}}))
@@ -104,6 +173,15 @@ pub fn desktop_pid() -> i32 {
 pub fn server<T: Send + 'static>(
     work: impl FnOnce(std::process::ChildStdin, std::process::ChildStdout) -> Result<T> + Send + 'static,
 ) -> Result<T> {
+    server_checked(work, || Ok(()))
+}
+
+// During a slow read, keep checking the local desktop identity. This hook
+// is used only by the read-only poll, never to cancel a queue submission.
+pub fn server_checked<T: Send + 'static>(
+    work: impl FnOnce(std::process::ChildStdin, std::process::ChildStdout) -> Result<T> + Send + 'static,
+    check: impl Fn() -> Result<()>,
+) -> Result<T> {
     let _guard = READING.try_lock().map_err(|_| "in_progress")?;
     let pid = unsafe { PacerExistingCodexPID() };
     if pid <= 0 {
@@ -123,9 +201,7 @@ pub fn server<T: Send + 'static>(
     std::thread::spawn(move || {
         let _ = tx.send(work(input, output));
     });
-    let result = rx
-        .recv_timeout(Duration::from_secs(35))
-        .unwrap_or(Err("read_timeout"));
+    let result = wait_reply(&rx, Instant::now() + Duration::from_secs(35), check);
     // Only reap the private pipe child. No signals to the desktop or a shared server.
     let until = Instant::now() + Duration::from_secs(2);
     while !matches!(child.try_wait(), Ok(Some(_))) {
@@ -140,6 +216,23 @@ pub fn server<T: Send + 'static>(
         return Err("desktop_changed");
     }
     result
+}
+fn wait_reply<T>(
+    rx: &std::sync::mpsc::Receiver<Result<T>>,
+    deadline: Instant,
+    check: impl Fn() -> Result<()>,
+) -> Result<T> {
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err("read_timeout_local");
+        }
+        match rx.recv_timeout(remaining.min(Duration::from_secs(1))) {
+            Ok(value) => return value,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Err("read_failed"),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => check()?,
+        }
+    }
 }
 fn sample() -> Result<Diagnostic> {
     let data = server(|mut input, output| exchange(&mut input, output))?;
@@ -198,8 +291,67 @@ mod tests {
     #[test]
     fn queue_rpc_error_is_classified_without_raw_response() {
         let wire=b"{\"id\":1,\"result\":{}}\n{\"id\":8,\"error\":{\"message\":\"synthetic private error text\"}}\n";
-        let actual=connected(&mut Vec::new(),&wire[..],|rpc|rpc(8,"thread/queue/add",json!({})));
-        assert_eq!(actual.unwrap_err(),"queue_rpc_error");
+        let actual = connected(&mut Vec::new(), &wire[..], |rpc| {
+            rpc(8, "thread/queue/add", json!({}))
+        });
+        assert_eq!(actual.unwrap_err(), "queue_rpc_error");
+    }
+    #[test]
+    fn transport_errors_expose_only_classified_causes() {
+        for (message, expected) in [
+            ("TLS connection reset", "network_error"),
+            ("request timed out", "read_timeout_quota"),
+            ("unauthorized network request", "login"),
+            ("service unavailable", "service_unavailable"),
+            ("unclassified", "read_failed"),
+        ] {
+            assert_eq!(
+                rpc_error("account/rateLimits/read", &json!({"message":message})),
+                expected
+            );
+        }
+        assert_eq!(
+            rpc_error("account/read", &json!({})),
+            "identity_unavailable"
+        );
+        assert_eq!(
+            rpc_error(
+                "account/rateLimits/read",
+                &json!({"data":{"statusCode":429}})
+            ),
+            "rate_limited"
+        );
+        assert_eq!(
+            rpc_error("thread/queue/add", &json!({"message":"timeout"})),
+            "read_failed"
+        );
+    }
+    #[test]
+    fn local_deadline_and_server_timeout_are_distinct() {
+        assert_eq!(
+            rpc_error("account/read", &json!({"message":"request timed out"})),
+            "read_timeout_account"
+        );
+        let (tx, rx) = std::sync::mpsc::channel::<Result<()>>();
+        assert_eq!(
+            wait_reply(&rx, Instant::now(), || Ok(())),
+            Err("read_timeout_local")
+        );
+        tx.send(Err("read_timeout_quota")).unwrap();
+        assert_eq!(
+            wait_reply(&rx, Instant::now() + Duration::from_secs(1), || Ok(())),
+            Err("read_timeout_quota")
+        );
+        let wire = b"{\"id\":1,\"result\":{}}\n{\"id\":3,\"error\":{\"message\":\"request timed out synthetic private details\"}}\n";
+        assert_eq!(
+            connected(&mut Vec::new(), &wire[..], |rpc| rpc(
+                3,
+                "account/rateLimits/read",
+                json!({})
+            ))
+            .unwrap_err(),
+            "read_timeout_quota"
+        );
     }
     fn wire() -> Value {
         json!({"accountId":"synthetic-owner","rateLimits":{"primary":{"windowDurationMins":10080,"usedPercent":90,"resetsAt":200},"secondary":{"windowDurationMins":300,"usedPercent":25,"resetsAt":190}}})

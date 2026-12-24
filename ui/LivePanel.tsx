@@ -6,8 +6,8 @@ import { CapsuleControls } from './CapsuleControls';
 import { HistoryIcon, HistoryPanel, historyLabel } from './HistoryPanel';
 import { Select } from './Select';
 import { DateTimePicker } from './DateTimePicker';
-import { MascotLogo } from './MascotLogo';
 import { QuotaBar } from './QuotaBar';
+import { MascotLogo } from './MascotLogo';
 import { ThemeHeaderControl } from './ThemeSwitcher';
 import { useTheme, type ThemeSpec } from './themes';
 import { copy, formatTime, useLocale, type Locale } from './i18n';
@@ -15,6 +15,7 @@ import { threadDirectory, type Project, type Thread } from './threadDirectory';
 
 export type LiveView = {
   quota: UsageSample | null;
+  stale: boolean;
   projects: Project[] | null;
   threads: Thread[];
   received: boolean;
@@ -57,7 +58,7 @@ function Quota({
 }: {
   label: string;
   n: number;
-  reset: number;
+  reset: number | null;
   secondary?: boolean;
   barStyle: ThemeSpec['barStyle'];
   locale: Locale;
@@ -74,7 +75,7 @@ function Quota({
         </span>
       </div>
       <QuotaBar value={n} ariaLabel={label + t.remainingSuffix} secondary={secondary} barStyle={barStyle} />
-      <small>{t.resetsAt(formatTime(reset, locale))}</small>
+      {reset !== null && <small>{t.resetsAt(formatTime(reset, locale))}</small>}
     </div>
   );
 }
@@ -101,7 +102,7 @@ const blank = (): Draft => ({
   unit: 60,
 });
 
-function Limits({ v, epoch, done, locale }: { v: LiveView; epoch: string; done: () => void; locale: Locale }) {
+function Limits({ v, epoch, done, locale, readOnly }: { v: LiveView; epoch: string; done: () => void; locale: Locale; readOnly: boolean }) {
   const t = copy[locale].live;
   const level = (w: string) => v.rules[0]?.levels.find((l) => l.window === w)?.threshold ?? 0;
   const [five, F] = useState(() => String(level('FiveHours'))),
@@ -117,7 +118,7 @@ function Limits({ v, epoch, done, locale }: { v: LiveView; epoch: string; done: 
   }, [v.revision]);
   const valid = [five, week].every((raw) => /^\d{1,3}$/.test(raw) && Number(raw) <= 100);
   const save = async () => {
-    if (!valid || saveLock.current) return;
+    if (readOnly || !valid || saveLock.current) return;
     saveLock.current = true;
     setSaving(true);
     M(null);
@@ -139,17 +140,17 @@ function Limits({ v, epoch, done, locale }: { v: LiveView; epoch: string; done: 
       <div className="row">
         <label className="inline-field">
           {t.guard5h}{' '}
-          <input type="number" min="0" max="100" step="1" disabled={saving} value={five} onChange={(e) => { F(e.target.value); M(null); }} />%
+          <input type="number" min="0" max="100" step="1" disabled={saving || readOnly} value={readOnly ? String(level('FiveHours')) : five} onChange={(e) => { F(e.target.value); M(null); }} />%
         </label>
         <label className="inline-field">
           {t.guardWeek}{' '}
-          <input type="number" min="0" max="100" step="1" disabled={saving} value={week} onChange={(e) => { W(e.target.value); M(null); }} />%
+          <input type="number" min="0" max="100" step="1" disabled={saving || readOnly} value={readOnly ? String(level('Week')) : week} onChange={(e) => { W(e.target.value); M(null); }} />%
         </label>
-        <button type="button" disabled={!valid || saving} onClick={() => void save()}>
+        <button type="button" disabled={readOnly || !valid || saving} onClick={() => void save()}>
           {saving ? t.saving : t.guardSave}
         </button>
       </div>
-      {(!valid || msg) && <small role="status">{t[!valid ? 'guardError' : msg!]}</small>}
+      {readOnly ? <small role="status">{t.guardStale}</small> : (!valid || msg) && <small role="status">{t[!valid ? 'guardError' : msg!]}</small>}
     </details>
   );
 }
@@ -163,6 +164,9 @@ const statusTone = (reasonKey: string | undefined, paused: boolean, unresolved: 
   return 'badge success';
 };
 
+type PanelNote = 'refreshRequested' | 'actionFailed' | 'invalidTime' | 'savedPaused'
+  | 'removed' | 'resumed' | 'paused' | { due: number };
+
 export function LivePanel({ s, plans, v, reload, power }: Props) {
   const [theme] = useTheme();
   const [locale] = useLocale();
@@ -173,7 +177,8 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
     [acknowledged, acknowledge] = useState(false),
     [savedHere, setSavedHere] = useState(false),
     [busy, B] = useState(false),
-    [note, N] = useState('');
+    [feedback, setFeedback] = useState<PanelNote | null>(null);
+  const note = feedback && (typeof feedback === 'string' ? t[feedback] : t.scheduledAt(formatTime(feedback.due, locale)));
   const [project, P] = useState(''),
     [action, A] = useState<{ t: Task; ack?: string } | null>(null);
   const [preserved, setPreserved] = useState<{
@@ -194,7 +199,7 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
   const inFlight = useRef(false);
   // LivePanel is keyed by binding epoch. Bridge the refresh after a successful save.
   const needsConsent = !v.queue_accepted && !savedHere;
-  const ready = s.mode === 'Ready' && !!v.quota;
+  const ready = s.mode === 'Ready' && !!v.quota && !v.stale;
   const [focusTarget, setFocusTarget] = useState<{ kind: 'editor' | 'home'; seq: number }>({ kind: 'editor', seq: 0 });
   const prefersReducedMotion = () =>
     typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -267,7 +272,7 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
   const openCompose = (quick = false) => {
     if (!ready || inFlight.current) return;
     setShowHistory(false);
-    N('');
+    setFeedback(null);
     A(null);
     setConfirmDiscard(false);
     setLeavingCompose(null);
@@ -296,10 +301,10 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
     const listener = (e: Event) => openCompose((e as CustomEvent<boolean>).detail);
     window.addEventListener('pacer-new-draft', listener);
     return () => window.removeEventListener('pacer-new-draft', listener);
-  }, [ready, draft, preserved]);
+  }, [ready, draft, preserved, locale]);
   const patch = (x: Partial<Draft>) => {
     if (draft) D({ ...draft, ...x });
-    N('');
+    setFeedback(null);
     if (confirmDiscard) setConfirmDiscard(false);
   };
   const { projects, groups, labels } = useMemo(
@@ -357,7 +362,7 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
     D(null);
     acknowledge(false);
     P('');
-    N('');
+    setFeedback(null);
     setConfirmDiscard(false);
     beginTransition('returning', focusHome ? 'home' : null);
   };
@@ -387,17 +392,17 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [draft, busy, isDirty, confirmDiscard, project, acknowledged]);
-  const run = async (f: () => Promise<void | string>, msg = '') => {
+  const run = async (f: () => Promise<void | PanelNote>, msg: PanelNote | null = null) => {
     if (inFlight.current) return;
     inFlight.current = true;
     B(true);
-    N('');
+    setFeedback(null);
     try {
       const result = await f();
-      N(result ?? msg);
+      setFeedback(result ?? msg);
       reload();
     } catch {
-      N(t.actionFailed);
+      setFeedback('actionFailed');
     } finally {
       inFlight.current = false;
       B(false);
@@ -414,7 +419,7 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
           localInput(at).slice(0, 16) !== draft.date.slice(0, 16)
         : !Number.isSafeInteger(seconds) || seconds < 1 || Date.now() + seconds * 1000 > 8.64e15
     ) {
-      N(t.invalidTime);
+      setFeedback('invalidTime');
       return;
     }
     void run(async () => {
@@ -428,8 +433,8 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
       });
       setSavedHere(true);
       leaveCompose('discard', true);
-      if (plans.some((p) => p.id === draft.id && p.paused)) return t.savedPaused;
-      return t.scheduledAt(formatTime(due, locale));
+      if (plans.some((p) => p.id === draft.id && p.paused)) return 'savedPaused' as const;
+      return { due };
     });
   };
   const q = v.quota;
@@ -451,12 +456,12 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
       }
     });
   }, [ready]);
-  const exhausted = q && Math.min(q.five, q.week) <= 0;
+  const exhausted = ready && q && Math.min(q.five, q.week) <= 0;
   const blocked =
-    q && v.rules.some((r) => r.levels.some((l) => (l.window === 'Week' ? q.week : q.five) <= l.threshold));
+    ready && q && v.rules.some((r) => r.levels.some((l) => (l.window === 'Week' ? q.week : q.five) <= l.threshold));
   useEffect(() => {
     if (!v.received) return;
-    N('');
+    setFeedback(null);
   }, [v.received]);
   const maxUsedPct = q ? Math.round(Math.max(100 - q.five, 100 - q.week)) : 0;
   const status =
@@ -464,7 +469,19 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
       ? t.statusStandby
       : ready
         ? t.statusReady
-        : (t.errors[v.status] ?? t.statusVerifying);
+        : v.stale
+          ? t.statusStale
+          : t.errors[v.status] ? t.statusUnavailable : t.statusVerifying;
+  useEffect(() => {
+    if (feedback !== 'refreshRequested') return;
+    const timer = window.setTimeout(() => setFeedback((value) => value === 'refreshRequested' ? null : value), 3000);
+    return () => window.clearTimeout(timer);
+  }, [feedback]);
+  useEffect(() => {
+    if (ready) setFeedback((value) => value === 'refreshRequested' ? null : value);
+  }, [ready, q?.at]);
+  const retry = () => void run(live.refresh, 'refreshRequested');
+  const issue = s.mode !== 'Standby' && !ready && t.errors[v.status];
   const historyVisible = showHistory && !draft && s.mode === 'Ready';
   useEffect(() => { if (s.mode !== 'Ready') setShowHistory(false); }, [s.mode]);
   useEffect(() => {
@@ -499,7 +516,7 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
           <button
             className="refresh"
             disabled={busy || s.mode === 'Standby'}
-            onClick={() => void run(live.refresh, t.refreshRequested)}
+            onClick={retry}
           >
             <svg
               viewBox="0 0 24 24"
@@ -519,15 +536,24 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
           </button>
         </div>
       </header>
+      {issue && (
+        <div className="hint quota-issue" role="status">
+          <div>
+            <strong>{issue}</strong>
+            {v.stale && q && <div>{t.staleDetail(formatTime(q.at, locale))}</div>}
+          </div>
+          <button type="button" disabled={busy} onClick={retry}>{t.retry}</button>
+        </div>
+      )}
       <div className="panel-stage">
         <section className={homePaneClass} aria-hidden={!!draft || historyVisible}>
           {q && (
             <div className="balances">
-              <Quota label={t.quota5h} n={q.five} reset={q.five_reset} barStyle={theme.barStyle} locale={locale} />
-              <Quota label={t.quotaWeek} n={q.week} reset={q.week_reset} secondary barStyle={theme.barStyle} locale={locale} />
+              <Quota label={t.quota5h} n={q.five} reset={v.stale ? null : q.five_reset} barStyle={theme.barStyle} locale={locale} />
+              <Quota label={t.quotaWeek} n={q.week} reset={v.stale ? null : q.week_reset} secondary barStyle={theme.barStyle} locale={locale} />
             </div>
           )}
-          {!ready && <p className="hint">{t.notReadyHint}</p>}
+          {!ready && !v.stale && <p className="hint">{t.notReadyHint}</p>}
           {exhausted && (
             <p className="hint">
               {t.exhaustedHint(q!.week <= 0)}
@@ -557,7 +583,7 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
             </div>
           </div>
           {note && <p role="status">{note}</p>}
-          {ready && !s.tasks.length && (
+          {s.mode === 'Ready' && q && !s.tasks.length && (
             <div className="empty">
               <div className="empty-icon" aria-hidden="true">
                 <svg
@@ -575,7 +601,7 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
                 </svg>
               </div>
               <span>{t.emptyTitle}</span>
-              <small>{t.emptyHint}</small>
+              <small>{ready ? t.emptyHint : t.waitingRefresh}</small>
             </div>
           )}
           {s.tasks.length > 0 && (
@@ -592,12 +618,12 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
                     ? t.unverified
                     : p?.paused
                       ? t.paused
-                      : (t.reasons[v.reasons[tItem.id]] ?? t.checking);
+                      : v.stale ? t.waitingRefresh : (t.reasons[v.reasons[tItem.id]] ?? t.checking);
                 return (
                   <article key={tItem.id}>
                     <div className="task-head">
                       <strong className="task-time">{p ? formatTime(p.due, locale) : t.draftLabel}</strong>
-                      <span className={statusTone(v.reasons[tItem.id], !!p?.paused, !!a, sending)}>{label}</span>
+                      <span className={statusTone(v.stale && !p?.paused ? 'quota' : v.reasons[tItem.id], !!p?.paused, !!a, sending)}>{label}</span>
                     </div>
                     <div className="task-meta">
                       {c ? (
@@ -621,7 +647,7 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
                                 if (action.ack) await live.ack(s.epoch, action.ack);
                                 else await live.cancel(s.epoch, action.t);
                                 A(null);
-                              }, t.removed)
+                              }, 'removed')
                             }
                           >
                             {t.confirm}
@@ -659,7 +685,7 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
                                     setConfirmDiscard(false);
                                     setPreserved(null);
                                     beginTransition('entering', 'editor');
-                                  }, '')
+                                  })
                                 }
                               >
                                 {t.editTask}
@@ -670,7 +696,7 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
                                   onClick={() =>
                                     void run(
                                       () => plansApi.pause(s.epoch, tItem, !p.paused),
-                                      p.paused ? t.resumed : t.paused,
+                                      p.paused ? 'resumed' : 'paused',
                                     )
                                   }
                                 >
@@ -692,11 +718,13 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
           )}
           <footer>
             <div className="settings-group">
-              {ready && <Limits v={v} epoch={s.epoch} done={reload} locale={locale} />}
+              {/* A stale quota is not a lost account binding. Keep the stored
+                  rules visible, but never edit until a fresh sample returns. */}
+              {s.mode === 'Ready' && q && <Limits v={v} epoch={s.epoch} done={reload} locale={locale} readOnly={!ready} />}
               <CapsuleControls />
               {power && <div className="power-card">{power}</div>}
             </div>
-            {q && (
+            {q && !v.stale && (
               <small className="foot-meta">
                 {t.footMeta(formatTime(q.at, locale))}
               </small>

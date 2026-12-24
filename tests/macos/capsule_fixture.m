@@ -3,6 +3,38 @@
 // Unit fixture compiles the actual AppKit window and invokes its own controls.
 #import "../../desktop/native/capsule.m"
 static int opened=-1;static void action(int n){opened=n;}
+static void setAvailable(BOOL ready) {
+ PacerShowGauge((PacerGauge){.ready=ready,.five=80,.week=90});
+ __block BOOL finished=NO;
+ dispatch_async(dispatch_get_main_queue(), ^{finished=YES;});
+ while (!finished) [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+}
+static void checkUnavailable(void) {
+ customWidth=471; customEditorHeight=658;
+ PacerCapsuleSetTheme(1);
+ for (int m=2;m>=0;m--) for (int open=0;open<=1;open++) {
+  PacerCapsuleSet(m);
+  setAvailable(YES);
+  if (open) PacerPresentMain();
+  setAvailable(NO);
+  assert(!expanded && editor.hidden && !panel.visible);
+  statusBarLeftClick();
+  assert(panel.visible && expanded && !editor.hidden && !editorClip.hidden);
+  assert(![summary.title containsString:@"%"] && !summary.toolTip);
+  setAvailable(YES);
+  assert(expanded && !editor.hidden && !editorClip.hidden);
+  data.stale=1; render();
+  assert([summary.title containsString:@"已过期"] && !plus.enabled);
+  assert(![summary.title containsString:@"正常"] && [summary.toolTip containsString:@"暂停发送"]);
+  if (m==2) assert([detail.stringValue containsString:@"上次更新"]);
+  PacerCapsuleSetLang(1);
+  assert([summary.title containsString:@"Stale"] && [summary.toolTip containsString:@"Sending paused"]);
+  PacerCapsuleSetLang(0);
+  setAvailable(YES);
+  assert(plus.enabled && ![summary.title containsString:@"已过期"]);
+  PacerCollapse();
+ }
+}
 int main(void){@autoreleasepool{[NSApplication sharedApplication];
  NSWindow *shell = [[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,610,680)
             styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
@@ -202,6 +234,7 @@ int main(void){@autoreleasepool{[NSApplication sharedApplication];
  assert(PacerCapsuleLang() == 0);
  assert([summary.title containsString:@"周"] && [summary.title containsString:@"剩余"] && [summary.title containsString:@"待发"]);
  assert([statusQuitMenu.itemArray[0].title isEqualToString:@"退出"]);
+ checkUnavailable();
  [NSStatusBar.systemStatusBar removeStatusItem:statusItem];
  statusItem = nil;
  NSLog(@"AppKit capsule OK: three modes, percentage convention, attention, navigation, hidden unbound and privacy.");

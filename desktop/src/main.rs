@@ -5,6 +5,7 @@ use tauri::{Manager, State};
 mod background;
 mod bridge;
 mod capsule;
+mod diagnostics;
 mod live;
 mod power;
 mod usage;

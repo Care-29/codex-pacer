@@ -1,7 +1,7 @@
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
 #import <math.h>
-typedef struct {int ready,wait,attention,guard;double five,week;long long updated,freset,wreset,next;} PacerGauge;
+typedef struct {int ready,wait,attention,guard;double five,week;long long updated,freset,wreset,next;int stale;} PacerGauge;
 static NSWindow *panel;
 static NSView *editor;
 static BOOL expanded;
@@ -180,6 +180,10 @@ static NSString *resetCountdown(long long reset, long long now) {
 static long long detailUpdatedAt;
 static void updateResetDetail(long long now) {
     detailUpdatedAt = now;
+    if (data.stale) {
+        detail.stringValue = [NSString stringWithFormat:langId ? @"Last updated %@ · Sending paused" : @"上次更新 %@ · 已暂停发送", stamp(data.updated)];
+        return;
+    }
     NSString *line = langId == 1
         ? [NSString stringWithFormat:@"5h resets in %@  ·  Weekly resets in %@",
            resetCountdown(data.freset, now), resetCountdown(data.wreset, now)]
@@ -400,7 +404,7 @@ static void renderCurrent(void) {
     if (!show) hidePanelSmoothly();
     syncPanelLevel();
     syncLocaleStrings();
-    if(!data.ready){summary.title=langId==1?@"Unavailable":@"暂不可用";summary.toolTip=nil;detail.stringValue=@"";if(!expanded)return;}
+    if(!data.ready){summary.title=langId==1?@"Unavailable":@"暂不可用";summary.toolTip=summary.accessibilityHelp=nil;summary.accessibilityLabel=summary.title;detail.stringValue=@"";if(!expanded)return;}
     if (!show && isFadingOut) return;
     double min=MIN(data.five,data.week);
     NSString *fiveStr = percent(data.five);
@@ -409,10 +413,11 @@ static void renderCurrent(void) {
     NSString *guardWord = langId == 1 ? @" · Guarded" : @" · 已保护";
     NSString *attnWord = langId == 1 ? @" · Check" : @" · 需核对";
     NSString *status=[NSString stringWithFormat:@"%@%@%@",level(min),data.guard?guardWord:@"",data.attention?attnWord:@""];
+    if (data.stale) status = langId ? @"Stale" : @"已过期";
     NSMutableString *text=langId == 1
         ? [NSMutableString stringWithFormat:@"5h %@  ·  Wk %@  %@",fiveStr,weekStr,modeWord]
         : [NSMutableString stringWithFormat:@"5h %@  ·  周 %@  %@",fiveStr,weekStr,modeWord];
-    if(mode>0){
+    if(mode>0 && !data.stale){
         if (langId == 1) [text appendFormat:@"  │  %d queued",data.wait];
         else [text appendFormat:@"  │  待发 %d",data.wait];
     }
@@ -454,7 +459,7 @@ static void renderCurrent(void) {
     if (statusRange.location != NSNotFound) {
         [attr addAttributes:@{
             NSFontAttributeName: [NSFont systemFontOfSize:11.5 weight:NSFontWeightSemibold],
-            NSForegroundColorAttributeName: statusColor(min, data.guard != 0, data.attention != 0),
+            NSForegroundColorAttributeName: statusColor(min, data.guard != 0, data.stale || data.attention),
         } range:statusRange];
     }
 
@@ -464,6 +469,7 @@ static void renderCurrent(void) {
     NSString *tip=langId == 1
         ? [NSString stringWithFormat:@"5h resets %@; Weekly resets %@. Next %@. %@. Updated %@.",stamp(data.freset),stamp(data.wreset),data.next?stamp(data.next):@"none",status,stamp(data.updated)]
         : [NSString stringWithFormat:@"5h 重置 %@；周重置 %@。下一项 %@。%@。最后更新 %@。",stamp(data.freset),stamp(data.wreset),data.next?stamp(data.next):@"无",status,stamp(data.updated)];
+    if (data.stale) tip = [NSString stringWithFormat:langId ? @"Stale quota. Last updated %@. Sending paused. Open for details." : @"额度已过期。上次更新 %@。已暂停发送，展开查看原因。", stamp(data.updated)];
     summary.toolTip=tip;summary.accessibilityHelp=tip;panel.title=langId == 1 ? @"Codex Pacer · Quota" : @"Codex Pacer · 额度";
     if (!data.ready) {
         summary.title = @"Codex Pacer";
@@ -474,12 +480,13 @@ static void renderCurrent(void) {
     detail.hidden = !detailed;
     detail.textColor = themeMuted();
     detail.alignment = NSTextAlignmentCenter;
-    BOOL plusBlocked = editingCompose && expanded;
+    BOOL plusBlocked = data.stale || (editingCompose && expanded);
     plus.hidden = (mode==0 && !expanded) || !data.ready;
     plus.enabled = !plusBlocked;
     plus.toolTip = langId == 1
         ? (plusBlocked ? @"Editing scheduled message" : @"New scheduled message")
         : (plusBlocked ? @"正在编辑定时消息" : @"新建定时任务");
+    if (data.stale) plus.toolTip = tip;
     plus.accessibilityLabel = langId == 1 ? @"New task" : @"新建任务";
     plus.alphaValue = plusBlocked ? 0.34 : 1.0;
     summary.hidden = NO;
@@ -1325,6 +1332,9 @@ static void syncExpandedLayout(BOOL resizeEditor) {
         actionDivider.frame = CGRectMake(divX, barTopY - 30.0, 1.0, 20.0);
     }
     if (editorClip && (expanded || transitioning)) {
+        // Losing the gauge can leave the old 64pt bar or full frame in place.
+        // Visibility follows expansion even when the frame needs no animation.
+        if (expanded) editor.hidden = NO;
         CGFloat edW = resizeEditor ? MAX(1.0, w - bw * 2.0) : MAX(1.0, animTargetEditorW);
         CGFloat edH = resizeEditor ? MAX(1.0, offset - bw) : MAX(1.0, animTargetEditorH - bw);
         CGFloat edY = expandedUp ? 0.0 : (resizeEditor ? bw : (offset - animTargetEditorH + bw));

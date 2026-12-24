@@ -47,7 +47,7 @@ window.__TAURI_INTERNALS__={
       case 'live_limits':
         checkEpoch(a);fixture.guardCalls.push({five:a.five,week:a.week,revision:a.revision});
         await sleep(130);
-        if(a.revision!==fixture.revision||![a.five,a.week].every(n=>Number.isInteger(n)&&n>=0&&n<=100))throw Error('invalid');
+        if(fixture.stale||a.revision!==fixture.revision||![a.five,a.week].every(n=>Number.isInteger(n)&&n>=0&&n<=100))throw Error('invalid');
         fixture.revision++;fixture.rules=[{revision:fixture.revision,days:127,start:0,end:0,all_day:true,levels:[{id:1,window:'FiveHours',threshold:a.five,action:'Stop'},{id:2,window:'Week',threshold:a.week,action:'Stop'}]}];return;
       case 'live_refresh':fixture.stale=false;fixture.status='ready';return;
       case 'live_save':{
@@ -199,7 +199,7 @@ window.runHistoryFixture=async(width,full)=>{
   click('.dt-preset-chip');await wait(()=>!q('.dt-sheet-foot button.primary').disabled,'future preset available again');click('.dt-sheet-foot button.primary');
   await wait(()=>!q('.dt-sheet')&&!!q('.compose input[type=datetime-local]').value,'valid date selection');
   // English locale and generated metadata (not user-supplied project names).
-  const en=q('.lang-segments [lang=en]');
+  const en=q('.lang-segments [lang=en]')||qa('.lang-segments button').find(b=>b.textContent.trim()==='English');
   if(en){en.click();await wait(()=>fixture.locale==='en'&&q('.compose-title').textContent.includes('New Message'),'English composer');}
   else {fixture.locale='en';emit('pacer-capsule-changed');}
   if(fixture.locale==='en'&&q('.compose-title').textContent.includes('New Message')){
@@ -236,10 +236,16 @@ window.runHistoryFixture=async(width,full)=>{
   await wait(()=>visible(editor())&&editor().value===body,'edit full body');
   chooseBody('Synthetic updated body');
   click(send());await wait(()=>!visible(editor())&&fixture.tasks[0]?.body==='Synthetic updated body','versioned edit');
-  fixture.stale=true;fixture.status='network_error';emit('pacer-live-changed');
+  fixture.stale=true;fixture.status='read_timeout_quota';emit('pacer-live-changed');
   await wait(()=>home().disabled&&!!q('.quota-issue'),'stale quota blocks new sends');
   check(q('.balance')&&!q('.balance small'),'stale quota retains values without reset assertion');
+  check(guard()&&guard().open,'quota guard remains visible and open on read timeout');
+  check(guardFields()[0].value==='17'&&guardFields()[1].value==='25','stale guard retains persisted rules');
+  check(guardFields().every(x=>x.disabled)&&guardSave().disabled,'stale guard cannot be edited');
+  const beforeStaleSave=fixture.guardCalls.length;click(guardSave());await sleep(50);
+  check(fixture.guardCalls.length===beforeStaleSave,'stale guard save sends no IPC');
   click('.quota-issue button');await wait(()=>!home().disabled&&!q('.quota-issue'),'quota recovered');
+  check(guard()&&guard().open&&guardFields().every(x=>!x.disabled)&&!guardSave().disabled,'guard editing returns on verified recovery');
   if(width===610){
     // Every supported appearance uses the same controls and geometry.
     for(const theme of [0,1,2,3,4,5]){

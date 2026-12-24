@@ -166,14 +166,21 @@ fn verify(rpc: &mut Rpc, owner: Identity) -> Res<Verified> {
     let who = json!({"refreshToken":false});
     let limits = json!({"excludeResetCreditDetails":true});
     let a = rpc(2, "account/read", who.clone())?;
-    if a["userId"] != owner.user {
+    if a["account"]["type"] != "chatgpt" || a["userId"] != owner.user {
         return Err("login");
     }
     let first = rpc(3, "account/rateLimits/read", limits.clone())?;
+    // Reject mismatches before any later timeout could mask them.
+    if first["accountId"] != owner.account {
+        return Err("workspace");
+    }
     let last = rpc(4, "account/rateLimits/read", limits)?;
+    if last["accountId"] != owner.account {
+        return Err("workspace");
+    }
     let b = rpc(5, "account/read", who)?;
     let quota = usage::sanitize(&a, &b, &first, &last, now())?;
-    if last["accountId"] != owner.account || host()? != owner {
+    if host()? != owner {
         return Err("workspace");
     }
     let allowed = first["ordinaryUsageAllowed"] == true && last["ordinaryUsageAllowed"] == true;
@@ -200,7 +207,17 @@ pub fn history_target(v: &Verified, target: &str) -> codex_pacer_core::history::
         .unwrap_or_default()
 }
 pub fn poll(owner: Identity) -> Res<Verified> {
-    let mut v = usage::server(move |mut input, out| usage::connected(&mut input, out, |rpc| verify(rpc, owner)))?;
+    let expected = owner.clone();
+    let mut v = usage::server_checked(
+        move |mut input, out| usage::connected(&mut input, out, |rpc| verify(rpc, owner)),
+        || {
+            if host()? == expected {
+                Ok(())
+            } else {
+                Err("changed")
+            }
+        },
+    )?;
     // Display-only project snapshot; absence of sidebar metadata does not
     // change the verified target list or dispatch eligibility.
     let _ = sidebar::load(&v.owner, &mut v.threads);
@@ -318,8 +335,27 @@ pub fn synthetic() -> Verified {
 }
 
 #[cfg(test)]
+pub fn other_owner() -> Identity {
+    Identity {
+        account: "different".into(),
+        ..synthetic().owner
+    }
+}
+#[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn identity_mismatch_precedes_any_later_timeout() {
+        let result = verify(
+            &mut |id, _, _| match id {
+                2 => Ok(json!({"userId":"u", "account":{"type":"chatgpt"}})),
+                3 => Ok(json!({"accountId":"other"})),
+                _ => Err("read_timeout"),
+            },
+            synthetic().owner,
+        );
+        assert!(matches!(result, Err("workspace")));
+    }
     #[test]
     fn desktop_targets_are_filtered_by_source_not_title() {
         let c = Connection::open_in_memory().unwrap();

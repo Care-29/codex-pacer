@@ -3,7 +3,9 @@
 use crate::{
     background::{minute, now},
     bridge::{self, Res, Thread, Verified},
-    capsule, code, power, Core,
+    capsule, code,
+    diagnostics::{self, Stage},
+    power, Core,
 };
 use codex_pacer_core::{
     guard::{Action, Guard, Level, Observation, Policy, Reading, Rule},
@@ -22,6 +24,8 @@ pub struct Service(Mutex<Session>);
 #[derive(Default)]
 struct Session {
     binding: Option<(Epoch, Verified)>,
+    stale: bool,
+    failures: u8,
     retry: i64,
     next_dispatch: i64,
     status: &'static str,
@@ -32,6 +36,7 @@ struct Session {
 #[derive(serde::Serialize)]
 pub struct View {
     quota: Option<Diagnostic>,
+    stale: bool,
     projects: Option<Vec<bridge::sidebar::Project>>,
     threads: Vec<Thread>,
     queue_accepted: bool,
@@ -42,7 +47,75 @@ pub struct View {
     rules: Vec<Rule>,
     revision: i64,
 }
+const RETRY_SECONDS: i64 = 10;
+fn retry_delay(failures: u8) -> i64 {
+    match failures {
+        0 | 1 => RETRY_SECONDS,
+        2 => 20,
+        3 => 40,
+        _ => 60,
+    }
+}
+
+fn temporary(reason: &str) -> bool {
+    matches!(
+        reason,
+        "network_error"
+            | "read_timeout"
+            | "read_timeout_account"
+            | "read_timeout_quota"
+            | "read_timeout_local"
+            | "read_failed"
+            | "rate_limited"
+            | "service_unavailable"
+            | "quota_unavailable"
+            | "in_progress"
+            | "cli_unavailable"
+    )
+}
+
 impl Session {
+    fn mark_stale(
+        &mut self,
+        epoch: &Epoch,
+        owner: &bridge::Identity,
+        reason: &'static str,
+        n: i64,
+    ) -> Res<Diagnostic> {
+        let v = self.bound(epoch)?;
+        if v.owner != *owner || !temporary(reason) || self.pending.is_some() {
+            return Err("changed");
+        }
+        let q = v.quota;
+        self.stale = true;
+        self.status = reason;
+        self.failures = self.failures.saturating_add(1);
+        self.retry = n.saturating_add(retry_delay(self.failures));
+        Ok(q)
+    }
+    fn accept(&mut self, e: Epoch, v: Verified) {
+        self.retry = v.quota.at + codex_pacer_core::quota::PERIOD;
+        self.binding = Some((e, v));
+        self.stale = false;
+        self.failures = 0;
+        self.status = "ready";
+    }
+    fn fresh(&self, e: &Epoch) -> Res<&Verified> {
+        if self.stale {
+            return Err("quota_unavailable");
+        }
+        self.bound(e)
+    }
+    fn needs_refresh(&self, e: &Epoch, owner: &bridge::Identity, n: i64) -> Res<bool> {
+        let v = self.bound(e)?;
+        if v.owner != *owner {
+            return Err("changed");
+        }
+        // Expired reset timestamps must not bypass the retry delay.
+        Ok(n >= self.retry
+            || (!self.stale && (n < v.quota.at || n >= v.quota.five_reset.min(v.quota.week_reset))))
+    }
+
     fn bound(&self, e: &Epoch) -> Res<&Verified> {
         self.binding
             .as_ref()
@@ -68,6 +141,7 @@ pub fn live_view(service: AppState<Service>, core: AppState<Core>, epoch: Epoch)
     let mut view = View {
         queue_accepted,
         quota: v.map(|v| v.quota),
+        stale: v.is_some() && h.stale,
         projects: None,
         threads: v.map(|v| v.threads.clone()).unwrap_or_default(),
         status: h.status,
@@ -90,6 +164,9 @@ pub fn live_view(service: AppState<Service>, core: AppState<Core>, epoch: Epoch)
         if current.bound(&epoch)?.owner != owner {
             return Err("changed");
         }
+        view.stale = current.stale;
+        view.status = current.status;
+        view.quota = Some(current.bound(&epoch)?.quota);
     }
     Ok(view)
 }
@@ -113,7 +190,7 @@ pub fn live_save(
         return Err("read_only");
     }
     let h = service.0.lock().map_err(|_| "unavailable")?;
-    let v = h.bound(&epoch)?;
+    let v = h.fresh(&epoch)?;
     if v.owner != bridge::host()? || !v.threads.iter().any(|t| t.id == message.target) {
         return Err("target");
     }
@@ -231,7 +308,7 @@ pub fn live_limits(
     week: u8,
 ) -> Res<()> {
     let h = service.0.lock().map_err(|_| "unavailable")?;
-    if h.bound(&epoch)?.owner != bridge::host()? || five > 100 || week > 100 {
+    if h.fresh(&epoch)?.owner != bridge::host()? || five > 100 || week > 100 {
         return Err("unavailable");
     }
     let levels = [(Window::FiveHours, five), (Window::Week, week)]
@@ -313,7 +390,7 @@ fn claim(
 ) -> Res<(Attempt, String)> {
     let svc = app.state::<Service>();
     let h = svc.0.lock().map_err(|_| "unavailable")?;
-    if h.bound(e)?.owner != v.owner || h.pending.as_ref() != Some(&want.id) || !bridge::eligible(v)
+    if h.fresh(e)?.owner != v.owner || h.pending.as_ref() != Some(&want.id) || !bridge::eligible(v)
     {
         return Err("stale");
     }
@@ -373,6 +450,26 @@ fn reserve(
 fn publish(app: &tauri::AppHandle) {
     let _ = app.emit("pacer-live-changed", ());
 }
+// Check local identity again after a slow read. No cached quota may be used
+// after a desktop restart, a binding change, or missing account evidence.
+fn suspend(app: &tauri::AppHandle, e: &Epoch, reason: &'static str) -> Res<()> {
+    let owner = bridge::host()?;
+    let service = app.state::<Service>();
+    let mut h = service.0.lock().unwrap();
+    let core = app.state::<Core>();
+    let mut r = core.0.lock().unwrap();
+    let current = r.snapshot().map_err(code)?;
+    if current.mode != Mode::Ready || current.epoch != *e {
+        return Err("changed");
+    }
+    let q = h.mark_stale(e, &owner, reason, now())?;
+    capsule::stale(q);
+    app.state::<power::Power>().0.lock().unwrap().update(false);
+    drop(r);
+    drop(h);
+    publish(app);
+    Ok(())
+}
 fn clear(app: &tauri::AppHandle, why: &'static str) {
     let svc = app.state::<Service>();
     let mut s = svc.0.lock().unwrap();
@@ -382,14 +479,23 @@ fn clear(app: &tauri::AppHandle, why: &'static str) {
             r.observe_desktop(true);
         }
     }
+    let failures = if temporary(why) {
+        s.failures.saturating_add(1)
+    } else {
+        0
+    };
     *s = Session {
         status: why,
-        retry: now() + 10,
+        failures,
+        retry: now().saturating_add(retry_delay(failures)),
         ..Default::default()
     };
     capsule::clear();
     app.state::<power::Power>().0.lock().unwrap().update(false);
-    publish(app)
+    drop(r);
+    drop(s);
+    publish(app);
+    diagnostics::record(app, Stage::Unbound, why)
 }
 fn step(app: &tauri::AppHandle) -> Res<()> {
     let service = app.state::<Service>();
@@ -410,18 +516,23 @@ fn step(app: &tauri::AppHandle) -> Res<()> {
     let owner = bridge::host()?;
     let refresh = {
         let h = service.0.lock().unwrap();
-        if let Ok(v) = h.bound(&snap.epoch) {
-            if v.owner != owner {
-                return Err("changed");
-            }
-            let n = now();
-            n >= h.retry || n < v.quota.at || n >= v.quota.five_reset.min(v.quota.week_reset)
+        if snap.mode == Mode::Ready {
+            h.needs_refresh(&snap.epoch, &owner, now())?
         } else {
             snap.mode == Mode::Unbound && (now() >= h.retry || h.binding.is_some())
         }
     };
     if refresh {
-        let v = bridge::poll(owner.clone())?;
+        let v = match bridge::poll(owner.clone()) {
+            Ok(v) => v,
+            Err(why) => {
+                diagnostics::record(app, Stage::Poll, why);
+                if snap.mode == Mode::Ready && temporary(why) {
+                    return suspend(app, &snap.epoch, why);
+                }
+                return Err(why);
+            }
+        };
         if bridge::host()? != owner {
             return Err("changed");
         }
@@ -431,6 +542,8 @@ fn step(app: &tauri::AppHandle) -> Res<()> {
         if current.epoch != snap.epoch {
             return Err("changed");
         }
+        let first = current.mode == Mode::Unbound;
+        let recovered = h.stale || (first && !h.status.is_empty());
         let e = if current.mode == Mode::Unbound {
             *h = Session::default();
             let e = r
@@ -442,17 +555,26 @@ fn step(app: &tauri::AppHandle) -> Res<()> {
         } else {
             current.epoch
         };
-        h.retry = v.quota.at + 60;
-        h.binding = Some((e, v));
-        h.status = "ready";
+        h.accept(e, v);
+        drop(r);
+        drop(h);
         publish(app);
+        if recovered {
+            diagnostics::record(app, Stage::Recovered, "ready");
+        } else if first {
+            diagnostics::record(app, Stage::Poll, "ready");
+        }
     }
     let (e, plan, prepared) = {
         let mut h = service.0.lock().unwrap();
-        let Some((e, v)) = &h.binding else {
+        if h.stale {
+            return Ok(());
+        }
+        let Some((e, _)) = &h.binding else {
             return Ok(());
         };
         let e = e.clone();
+        let v = h.fresh(&e)?;
         let mut r = core.0.lock().unwrap();
         let n = now();
         let (rows, stop) = review(&mut r, &e, v, n)?;
@@ -538,11 +660,23 @@ fn step(app: &tauri::AppHandle) -> Res<()> {
             h.status = "ready";
             h.next_dispatch = now() + 1;
         }
+        Err(
+            why @ ("login"
+            | "workspace"
+            | "identity_unavailable"
+            | "desktop_changed"
+            | "desktop_unavailable"
+            | "desktop_index"),
+        ) => return Err(why),
         Err(_) if current.unresolved.iter().any(|a| a.task == id) => {
             h.status = "unknown";
+            diagnostics::record(app, Stage::Submit, "unknown");
         }
-        Err("login" | "workspace" | "identity_unavailable" | "desktop_changed") => {
-            return Err("changed")
+        Err(why) if temporary(why) => {
+            drop(r);
+            drop(h);
+            diagnostics::record(app, Stage::Submit, why);
+            return suspend(app, &e, why);
         }
         Err(why) => {
             h.status = why;
@@ -589,6 +723,82 @@ mod tests {
         r.finish_sync(&e).unwrap();
         (r, e)
     }
+    #[test]
+    fn stale_quota_only_displays_until_full_reverification() {
+        let (mut r, e) = setup(Store::memory().unwrap());
+        let n = now();
+        let due = plan(&mut r, &e, n);
+        let mut h = Session::default();
+        let mut v = bridge::synthetic();
+        let owner = v.owner.clone();
+        v.quota.five_reset = n + 1;
+        h.accept(e.clone(), v);
+        for (why, delay) in [
+            ("network_error", 10),
+            ("read_timeout_quota", 20),
+            ("read_timeout_account", 40),
+            ("read_timeout_local", 60),
+            ("rate_limited", 60),
+            ("service_unavailable", 60),
+            ("quota_unavailable", 60),
+        ] {
+            let q = h.mark_stale(&e, &owner, why, n).unwrap();
+            assert_eq!(q.five, 50.);
+            assert_eq!(h.status, why);
+            assert!(!h.needs_refresh(&e, &owner, n + delay - 1).unwrap());
+            assert!(h.needs_refresh(&e, &owner, n + delay).unwrap());
+            assert!(h.bound(&e).is_ok());
+            assert!(h
+                .fresh(&e)
+                .and_then(|v| reserve(&mut r, &e, &due, v, n, None))
+                .is_err());
+            assert!(r.snapshot().unwrap().unresolved.is_empty());
+        }
+        h.retry = 0;
+        assert!(h.needs_refresh(&e, &owner, n).unwrap());
+        assert!(h.fresh(&e).is_err());
+        let mut new = bridge::synthetic();
+        new.quota.week = 0.;
+        h.accept(e.clone(), new);
+        assert!(!h.stale);
+        assert_eq!(h.failures, 0);
+        assert_eq!(
+            review(&mut r, &e, h.fresh(&e).unwrap(), n).unwrap().0[0].1,
+            Decision::WaitQuota
+        );
+        h.accept(e.clone(), bridge::synthetic());
+        assert!(reserve(&mut r, &e, &due, h.fresh(&e).unwrap(), n, None).is_ok());
+    }
+
+    #[test]
+    fn no_cache_on_cold_start_changed_epoch_or_identity_failure() {
+        let (mut r, e) = setup(Store::memory().unwrap());
+        let mut h = Session::default();
+        let v = bridge::synthetic();
+        let owner = v.owner.clone();
+        assert!(h.mark_stale(&e, &owner, "network_error", 10).is_err());
+        h.accept(e.clone(), v);
+        for why in [
+            "login",
+            "workspace",
+            "identity_unavailable",
+            "desktop_index",
+            "desktop_changed",
+            "unknown",
+        ] {
+            assert!(h.mark_stale(&e, &owner, why, 10).is_err());
+        }
+        let changed = bridge::other_owner();
+        assert!(h.mark_stale(&e, &changed, "read_timeout", 10).is_err());
+        h.mark_stale(&e, &owner, "read_timeout", 10).unwrap();
+        assert!(h.needs_refresh(&e, &changed, 11).is_err());
+        let next_epoch = r.observe_desktop(true);
+        assert!(h
+            .mark_stale(&next_epoch, &owner, "network_error", 11)
+            .is_err());
+        assert!(h.bound(&next_epoch).is_err());
+    }
+
     fn plan(r: &mut Runtime, e: &Epoch, n: i64) -> Plan {
         r.save_message(
             e,

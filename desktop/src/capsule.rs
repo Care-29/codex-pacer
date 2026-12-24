@@ -18,6 +18,7 @@ pub struct Gauge {
     freset: i64,
     wreset: i64,
     next: i64,
+    stale: i32,
 }
 extern "C" {
     fn PacerStartCapsule(
@@ -124,6 +125,7 @@ pub fn report(_h: &Host, r: &Report, plans: &[Plan]) {
     };
     let g = Gauge {
         ready: 1,
+        stale: 0,
         wait: plans.len().min(i32::MAX as usize) as i32,
         attention: r.rows.iter().any(|x| manual(&x.state)).into(),
         guard: r.guard.pause_new.into(),
@@ -213,6 +215,18 @@ pub fn capsule_smoke(s: tauri::State<'_, Smoke>) -> bool {
     s.0 && unsafe { PacerGaugeTest() != 0 }
 }
 
+pub fn stale(q: codex_pacer_core::quota::Diagnostic) {
+    let g = Gauge {
+        ready: 1,
+        stale: 1,
+        five: q.five,
+        week: q.week,
+        updated: q.at,
+        ..Gauge::default()
+    };
+    unsafe { PacerShowGauge(g) }
+}
+
 pub fn live(
     q: codex_pacer_core::quota::Diagnostic,
     count: usize,
@@ -222,6 +236,7 @@ pub fn live(
 ) {
     let g = Gauge {
         ready: 1,
+        stale: 0,
         wait: count.min(i32::MAX as usize) as i32,
         attention: attention.into(),
         guard: blocked.into(),

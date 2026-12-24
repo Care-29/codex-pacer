@@ -1343,6 +1343,19 @@ p[role='status']:empty {
   display: none;
 }
 
+.quota-issue {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 0;
+}
+
+.quota-issue strong {
+  display: block;
+  font-weight: 600;
+}
+
 .hint {
   background: var(--amber-soft);
   border-color: var(--amber-border);

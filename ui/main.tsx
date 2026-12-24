@@ -185,6 +185,7 @@ function App() {
   // Subscribe before draining the native intent so a click during mount cannot
   // fall between the initial read and listener registration.
   const canNavigate = s?.mode === 'Ready' && (demo || !!view?.quota);
+  const canCompose = canNavigate && (demo || !view?.stale);
   useEffect(() => {
     if (!canNavigate) return;
     let closed = false;
@@ -197,7 +198,7 @@ function App() {
           settings.open = true;
           settings.scrollIntoView();
         }
-      } else if (action === 1 || action === 5) {
+      } else if (canCompose && (action === 1 || action === 5)) {
         window.dispatchEvent(new CustomEvent('pacer-new-draft', { detail: action === 5 }));
       }
     };
@@ -209,7 +210,7 @@ function App() {
       window.removeEventListener('focus', drain);
       void subscription.then((off) => off());
     };
-  }, [canNavigate, s?.epoch]);
+  }, [canNavigate, canCompose, s?.epoch]);
 
   if (!demo && s && view)
     return (
