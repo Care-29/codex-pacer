@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg3" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="100%" stop-color="#ECEFF6"/></linearGradient>
+    <linearGradient id="cld3" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#AEBAFF"/><stop offset="48%" stop-color="#526DFF"/><stop offset="100%" stop-color="#243AF2"/></linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg3)" stroke="#0F172A" stroke-opacity="0.08" stroke-width="3.5"/>
+  <path d="M776.2 502.0 L777.4 482.5 L775.3 463.0 L770.2 444.2 L761.9 426.3 L750.9 410.0 L737.1 395.5 L721.0 383.4 L703.1 373.8 L700.9 354.6 L695.6 336.2 L687.4 319.1 L676.6 303.7 L663.4 290.3 L648.2 279.3 L631.4 270.9 L613.4 265.3 L594.6 262.8 L575.5 263.4 L556.5 267.3 L541.1 257.4 L525.1 244.3 L507.4 234.1 L488.4 227.0 L468.7 223.1 L448.7 222.3 L428.9 224.7 L409.7 230.2 L391.6 238.7 L375.1 249.9 L360.4 263.7 L348.1 279.8 L338.5 297.8 L331.8 317.4 L328.4 338.2 L308.6 343.1 L289.8 350.7 L272.7 361.2 L257.8 374.3 L245.3 389.5 L235.5 406.5 L228.6 424.7 L224.7 443.9 L224.1 463.5 L226.6 483.0 L232.3 502.0 L241.2 520.0 L253.2 536.4 L246.2 555.5 L242.6 575.2 L242.3 595.1 L245.3 614.5 L251.3 633.2 L260.3 650.5 L272.0 666.2 L286.1 679.8 L302.3 691.0 L320.2 699.4 L339.5 704.8 L359.1 707.9 L368.4 726.4 L380.5 742.9 L394.9 757.1 L411.3 768.7 L429.3 777.6 L448.4 783.4 L468.1 786.2 L488.1 785.8 L507.8 782.3 L526.8 775.6 L544.5 765.9 L560.7 753.4 L574.8 738.2 L595.1 742.2 L615.5 742.9 L635.6 740.3 L654.8 734.5 L672.9 725.8 L689.2 714.4 L703.6 700.5 L715.6 684.6 L724.9 666.8 L731.3 647.8 L734.6 627.8 L734.7 607.4 L731.4 587.0 L740.8 571.6 L754.1 556.4 L764.5 539.5 L771.9 521.2 Z" fill="url(#cld3)"/>
+  <polygon points="644,369 359,474 464,525 515,632" fill="#FFFFFF"/>
+  <polygon points="644,369 464,525 515,632" fill="#C7D2FE"/>
+  <circle cx="690" cy="690" r="132" fill="#F3F5FA"/>
+  <circle cx="690" cy="690" r="114" fill="#18181B"/>
+  <circle cx="690" cy="690" r="100" fill="none" stroke="#3F3F46" stroke-width="18"/>
+  <path d="M690 590 A100 100 0 1 1 599.4 732.3" fill="none" stroke="#E06C47" stroke-width="18" stroke-linecap="round"/>
+  <path d="M690 644 L690 690 L726 708" fill="none" stroke="#F8FAFC" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

@@ -1,0 +1,275 @@
+{
+  "cargo": [
+    {
+      "artifact": "alloc-stdlib-LICENSE",
+      "kind": "upstream-license-text",
+      "license": "BSD-3-Clause",
+      "name": "alloc-stdlib",
+      "path": "alloc-stdlib",
+      "ref": "0a81fd6928ea3b33c8cd484aa4575d50ffb98012",
+      "repo": "dropbox/rust-alloc-no-stdlib",
+      "version": "0.3.0"
+    },
+    {
+      "artifact": "objc2-LICENSE.md",
+      "kind": "upstream-policy-only",
+      "license": "MIT",
+      "name": "block2",
+      "path": "crates/block2",
+      "ref": "b4167b582b2f75f9a1be75495c41b765344fd03c",
+      "repo": "madsmtm/objc2",
+      "version": "0.6.2"
+    },
+    {
+      "artifact": "objc2-LICENSE.md",
+      "kind": "upstream-policy-only",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "name": "dispatch2",
+      "path": "crates/dispatch2",
+      "ref": "8852b424193ca41602281b3d7540d7c8ed51e49a",
+      "repo": "madsmtm/objc2",
+      "version": "0.3.1"
+    },
+    {
+      "artifact": "objc2-LICENSE.md",
+      "kind": "upstream-policy-only",
+      "license": "MIT",
+      "name": "objc2",
+      "path": "crates/objc2",
+      "ref": "d7d2fa23ceaa5e6096c923b081040e5d81b3b9df",
+      "repo": "madsmtm/objc2",
+      "version": "0.6.5"
+    },
+    {
+      "artifact": "objc2-LICENSE.md",
+      "kind": "upstream-policy-only",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "name": "objc2-app-kit",
+      "path": "framework-crates/objc2-app-kit",
+      "ref": "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
+      "repo": "madsmtm/objc2",
+      "version": "0.3.2"
+    },
+    {
+      "artifact": "objc2-LICENSE.md",
+      "kind": "upstream-policy-only",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "name": "objc2-core-foundation",
+      "path": "framework-crates/objc2-core-foundation",
+      "ref": "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
+      "repo": "madsmtm/objc2",
+      "version": "0.3.2"
+    },
+    {
+      "artifact": "objc2-LICENSE.md",
+      "kind": "upstream-policy-only",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "name": "objc2-core-graphics",
+      "path": "framework-crates/objc2-core-graphics",
+      "ref": "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
+      "repo": "madsmtm/objc2",
+      "version": "0.3.2"
+    },
+    {
+      "artifact": "objc2-LICENSE.md",
+      "kind": "upstream-policy-only",
+      "license": "MIT",
+      "name": "objc2-encode",
+      "path": "crates/objc2-encode",
+      "ref": "8d214f5477365ffcbcbb7de058c86ed9a518efb7",
+      "repo": "madsmtm/objc2",
+      "version": "4.1.0"
+    },
+    {
+      "artifact": "objc2-LICENSE.md",
+      "kind": "upstream-policy-only",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "name": "objc2-exception-helper",
+      "path": "crates/objc2-exception-helper",
+      "ref": "8d214f5477365ffcbcbb7de058c86ed9a518efb7",
+      "repo": "madsmtm/objc2",
+      "version": "0.1.1"
+    },
+    {
+      "artifact": "objc2-LICENSE.md",
+      "kind": "upstream-policy-only",
+      "license": "MIT",
+      "name": "objc2-foundation",
+      "path": "framework-crates/objc2-foundation",
+      "ref": "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
+      "repo": "madsmtm/objc2",
+      "version": "0.3.2"
+    },
+    {
+      "artifact": "objc2-LICENSE.md",
+      "kind": "upstream-policy-only",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "name": "objc2-io-surface",
+      "path": "framework-crates/objc2-io-surface",
+      "ref": "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
+      "repo": "madsmtm/objc2",
+      "version": "0.3.2"
+    },
+    {
+      "artifact": "objc2-LICENSE.md",
+      "kind": "upstream-policy-only",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "name": "objc2-quartz-core",
+      "path": "framework-crates/objc2-quartz-core",
+      "ref": "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
+      "repo": "madsmtm/objc2",
+      "version": "0.3.2"
+    },
+    {
+      "artifact": "objc2-LICENSE.md",
+      "kind": "upstream-policy-only",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "name": "objc2-web-kit",
+      "path": "framework-crates/objc2-web-kit",
+      "ref": "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
+      "repo": "madsmtm/objc2",
+      "version": "0.3.2"
+    },
+    {
+      "artifact": "standard/MPL-2.0.txt",
+      "kind": "standard-text-and-source-header",
+      "license": "MPL-2.0",
+      "name": "selectors",
+      "path": "selectors",
+      "ref": "34d25f741765a0bdb894f8271852e633299352d8",
+      "repo": "servo/stylo",
+      "version": "0.41.0"
+    }
+  ],
+  "npm": [
+    {
+      "declared": "MIT",
+      "dest": "npm-esbuild-LICENSE.md",
+      "manifestPath": "npm/@esbuild/darwin-arm64/package.json",
+      "manifestSha": "0f78985dc48fec01504911a59076a138e2c7368d",
+      "name": "@esbuild/darwin-arm64",
+      "path": "LICENSE.md",
+      "ref": "609683d892977362a0f99026cb74b96263d728a9",
+      "repo": "evanw/esbuild",
+      "sha": "2027e8dcf3787f5aac9fcd835e2b80cb75a39211",
+      "version": "0.28.2"
+    },
+    {
+      "declared": "MIT",
+      "dest": "npm-tailwindcss-LICENSE",
+      "manifestPath": "crates/node/npm/wasm32-wasi/package.json",
+      "manifestSha": "1385ed72ccbe2feff3ea1140648f432eea1cd397",
+      "name": "@tailwindcss/oxide-wasm32-wasi",
+      "path": "LICENSE",
+      "ref": "9b2c925c19aae46ff4f9cf54a2fa6d2dbac7fa19",
+      "repo": "tailwindlabs/tailwindcss",
+      "sha": "d6a82290738a9f78946cbcb4594535d6984086dd",
+      "version": "4.3.5"
+    },
+    {
+      "declared": "MIT",
+      "dest": "npm-napi-rs-LICENSE",
+      "manifestPath": "wasm-runtime/package.json",
+      "manifestSha": "1d9b41c7fe912167574bfc76220c968a8fc2043d",
+      "name": "@napi-rs/wasm-runtime",
+      "path": "LICENSE",
+      "ref": "5b344c367eeed81d1917f7c4d8e65b1adc16de12",
+      "repo": "napi-rs/napi-rs",
+      "sha": "7fe7e35eff46457f65a4e30a717fada632de9e03",
+      "version": "1.2.2"
+    }
+  ],
+  "sources": [
+    {
+      "dest": "alloc-stdlib-LICENSE",
+      "path": "LICENSE",
+      "ref": "0a81fd6928ea3b33c8cd484aa4575d50ffb98012",
+      "repo": "dropbox/rust-alloc-no-stdlib",
+      "sha": "cd496ba72eb37e83a44958358d1f89a8a28cbc15"
+    },
+    {
+      "dest": "objc2-LICENSE.md",
+      "path": "LICENSE.md",
+      "ref": "b4167b582b2f75f9a1be75495c41b765344fd03c",
+      "repo": "madsmtm/objc2",
+      "sha": "540ae4c81adb5f64a9f61e222b688880da24300e"
+    },
+    {
+      "dest": "objc2-LICENSE.md",
+      "path": "LICENSE.md",
+      "ref": "8852b424193ca41602281b3d7540d7c8ed51e49a",
+      "repo": "madsmtm/objc2",
+      "sha": "540ae4c81adb5f64a9f61e222b688880da24300e"
+    },
+    {
+      "dest": "objc2-LICENSE.md",
+      "path": "LICENSE.md",
+      "ref": "d7d2fa23ceaa5e6096c923b081040e5d81b3b9df",
+      "repo": "madsmtm/objc2",
+      "sha": "540ae4c81adb5f64a9f61e222b688880da24300e"
+    },
+    {
+      "dest": "objc2-LICENSE.md",
+      "path": "LICENSE.md",
+      "ref": "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
+      "repo": "madsmtm/objc2",
+      "sha": "540ae4c81adb5f64a9f61e222b688880da24300e"
+    },
+    {
+      "dest": "objc2-LICENSE.md",
+      "path": "LICENSE.md",
+      "ref": "8d214f5477365ffcbcbb7de058c86ed9a518efb7",
+      "repo": "madsmtm/objc2",
+      "sha": "540ae4c81adb5f64a9f61e222b688880da24300e"
+    },
+    {
+      "dest": "standard/MIT.txt",
+      "path": "text/MIT.txt",
+      "ref": "v3.26.0",
+      "repo": "spdx/license-list-data",
+      "sha": "fc2cf8e6b667b752cf62d1306521071db34c0a63"
+    },
+    {
+      "dest": "standard/Apache-2.0.txt",
+      "path": "text/Apache-2.0.txt",
+      "ref": "v3.26.0",
+      "repo": "spdx/license-list-data",
+      "sha": "137069b823873b8bcf42979bcf8e9371052d26a2"
+    },
+    {
+      "dest": "standard/Zlib.txt",
+      "path": "text/Zlib.txt",
+      "ref": "v3.26.0",
+      "repo": "spdx/license-list-data",
+      "sha": "e0e3605ba4269a62d38ef0a510d5e96c0ae009cc"
+    },
+    {
+      "dest": "standard/MPL-2.0.txt",
+      "path": "text/MPL-2.0.txt",
+      "ref": "v3.26.0",
+      "repo": "spdx/license-list-data",
+      "sha": "ee6256cdb62a765749a71aae3abea32884301cd1"
+    },
+    {
+      "dest": "npm-esbuild-LICENSE.md",
+      "path": "LICENSE.md",
+      "ref": "609683d892977362a0f99026cb74b96263d728a9",
+      "repo": "evanw/esbuild",
+      "sha": "2027e8dcf3787f5aac9fcd835e2b80cb75a39211"
+    },
+    {
+      "dest": "npm-tailwindcss-LICENSE",
+      "path": "LICENSE",
+      "ref": "9b2c925c19aae46ff4f9cf54a2fa6d2dbac7fa19",
+      "repo": "tailwindlabs/tailwindcss",
+      "sha": "d6a82290738a9f78946cbcb4594535d6984086dd"
+    },
+    {
+      "dest": "npm-napi-rs-LICENSE",
+      "path": "LICENSE",
+      "ref": "5b344c367eeed81d1917f7c4d8e65b1adc16de12",
+      "repo": "napi-rs/napi-rs",
+      "sha": "7fe7e35eff46457f65a4e30a717fada632de9e03"
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+/src-tauri/target/
+/desktop/target/
+/desktop/gen/
+/node_modules/
+/dist/
+.DS_Store
+
+/build/
+
+# Private original introduction assets and local runtime state (never distribute).
+/intro-assets/
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.db
+*.db-wal
+*.db-shm
+*.log
+.env
+.env.*
+!.env.example
