@@ -2,42 +2,21 @@
 
 [简体中文](HOW_IT_WORKS.zh-CN.md) · [User guide](USER_GUIDE.en.md)
 
-This describes the implemented ordinary mode, not the entire product roadmap.
+## 1. Connecting to Codex
 
-```mermaid
-flowchart LR
-  U[AppKit window / React UI] -->|Scoped IPC| R[Tauri / Rust runtime]
-  C[Running Codex desktop] -->|Local identity and thread index| R
-  R -->|Read account and both limits| S[Bundled CLI App Server]
-  R -->|Atomic saves and checks| D[(Local SQLite)]
-  R -->|One eligible native queue submission| S
-  S -->|Queue ID and matching receipt| R
-  R -->|State and history| U
-  S -->|Codex native processing| C
-```
+Pacer requires a running, signed-in Codex desktop app on the Mac. It launches an App Server subprocess using the Codex CLI bundled in the desktop app and exchanges newline-delimited JSON requests and responses (JSON-RPC style) over standard input and output (stdio). It uses the existing sign-in, with no separate API key to configure.
 
-## Components and data flow
+Pacer cross-checks the desktop identity and local workspace against the account information returned by the CLI before trusting reads or allowing submissions.
 
-1. **Desktop layer:** AppKit code in `desktop/native/` observes app lifecycle and manages floating window geometry, level, menu bar and sleep assertions. Process and visible window geometry are used for layout, not screenshots or window titles for thread identification.
-2. **Interface:** React and TypeScript in `ui/` display usage, tasks, settings and history in a Tauri WebView. The window is not the scheduler; the Rust background process runs after the panel collapses or closes.
-3. **Connection and reads:** `desktop/src/usage.rs` and `desktop/src/live.rs` verify a unique Codex desktop instance, local identity/workspace, bundled CLI account, ordinary usage eligibility and both windows. A separate CLI, a matching title or similar percentages cannot substitute for identity. The bundled CLI still needs Codex's backend; Pacer does not operate a separate cloud service.
-4. **Scheduler and storage:** `desktop/src/live.rs` and `src-tauri/src/live.rs` implement due evaluation, account protection, schedule/text versions, unresolved locks, transactions and history. SQLite is currently at schema v8; local partitions use a digest of user and workspace.
-5. **Native queue:** persist a unique attempt before requesting `thread/queue/add` through the bundled CLI local App Server protocol. Match the target, client message ID, queue ID and text evidence before confirming acceptance. Unknown results are never automatically replayed. Codex processes its queue; ordinary mode does not equate acceptance with execution or completion.
+## 2. What it reads and how
 
-## Safety and failure handling
+- **App Server interfaces:** `account/read` and `account/rateLimits/read` supply account verification information, ordinary usage eligibility, and usage percentages and estimated reset times for the five-hour and weekly windows.
+- **Local Codex indexes:** read-only queries against Codex's SQLite databases retrieve project and existing conversation metadata, including project names, conversation IDs, titles, working directories and update times, to list and verify targets. Pacer does not read conversation bodies or rely on screen recognition or simulated clicks.
 
-- **Identity:** account, workspace, target, connection generation and task version must match. Obsolete callbacks and concurrent requests cannot authorize another generation. Missing older creator metadata, competing workspaces or an absent target lead to a safe refusal. Ordinary mode lists only verifiable local desktop conversations.
-- **Usage:** periodic refresh and rechecks on reconnection, system events and manual retries. Submission requires fresh usage, valid reset times, eligibility, balances for both windows and protection thresholds. Failure or staleness cannot authorize sending. Last-known verified usage may be displayed as stale; same-account protection settings become read-only when it is unsafe to change them.
-- **Queue and restart:** atomic SQLite writes reserve an attempt before submission. Unknown delivery or a crash preserves the unresolved lock. A process exit code is not delivery evidence, and creating a repeat request is not an automatic recovery strategy. History pruning does not clear unresolved locks.
-- **Time and system:** local date/time and relative delays are evaluated again after wake or clock change. Misses beyond an hour require rescheduling. Both apps, a usable Mac, network and account availability are prerequisites; hard real-time delivery is not guaranteed.
-- **History:** delivery and execution are independent; account-scoped text, versions, attempts and evidence are retained for about 90 days. Without trustworthy correlated turn events, execution remains unknown, not stopped or completed.
+## 3. Submitting scheduled messages to Codex
 
-## Privacy boundary
+When a scheduled time arrives, Pacer rechecks the account, usage, protection thresholds and target. It verifies the existing conversation via App Server's `thread/list`, then uses `thread/queue/add` to add the message text and a unique submission identifier to that conversation's native Codex queue. Pacer confirms acceptance only after checking the returned queue ID and message evidence; ambiguous outcomes are not automatically replayed.
 
-Pacer uses locally permission-restricted Application Support and SQLite storage; it makes no additional encryption claim. Pending/history text and settings are local. Messages submitted to Codex are processed by Codex under its own service. Pacer does not store credentials in its database or dump raw interface responses; bounded diagnostics record allowlisted categories and times. Ordinary mode cross-checks local desktop markers and CLI evidence. Some interfaces are not public stable contracts, so future Codex changes may break reads or queue submission; Pacer fails closed.
+This is neither simulated keyboard input nor a direct model API call. Codex decides how to process queued messages. Queue acceptance does not prove that the model started, completed or replied.
 
-## Verification boundary
-
-`--demo` uses in-memory simulated data; `--demo-saved` uses a separate persistent simulation workspace. `--ui-smoke`, `--background-smoke` and offscreen tests use synthetic accounts and receipts to exercise real UI, IPC and transactions with a simulated adapter. They are not proof of real-account, cross-version delivery or evidence that extended demo rules, true reset triggers, native interruption and automatic thread creation are supported in ordinary mode. Previous technical experiments are historical observations, not a general compatibility guarantee.
-
-More: [development and verification](DEVELOPMENT.md).
+These local interfaces are not stable public APIs and may change with Codex updates. See the [user guide](USER_GUIDE.en.md) for installation, runtime requirements and privacy information.

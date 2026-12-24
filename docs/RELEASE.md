@@ -1,6 +1,6 @@
 # Release status / 发布说明
 
-[中文首页](../README.md) · [English home](../README.en.md) · [中文官网](https://care-29.github.io/codex-pacer/) · [English website](https://care-29.github.io/codex-pacer/en/)
+[中文首页](../README.zh-CN.md) · [English home](../README.md) · [中文官网](https://care-29.github.io/codex-pacer/) · [English website](https://care-29.github.io/codex-pacer/en/)
 
 ## 0.1.0 early preview / 0.1.0 早期预览
 

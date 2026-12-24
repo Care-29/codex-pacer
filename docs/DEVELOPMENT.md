@@ -1,6 +1,6 @@
 # Development and local verification / 开发与本地验证
 
-[中文首页](../README.md) · [English home](../README.en.md) · [Release preparation](RELEASE.md)
+[中文首页](../README.zh-CN.md) · [English home](../README.md) · [Release preparation](RELEASE.md)
 
 This guide describes the available implementation and isolated test paths. Historical experiments and internal design drafts are not required for building or testing the public source candidate. / 本指南以当前实现及隔离测试为准；旧实验记录和内部设计草案不是公共源码构建或测试的必需文件。
 

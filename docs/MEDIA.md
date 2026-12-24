@@ -1,6 +1,6 @@
 # Interface preview / 界面演示
 
-[中文首页](../README.md) · [English home](../README.en.md)
+[中文首页](../README.zh-CN.md) · [English home](../README.md)
 
 **All media below are actual production AppKit/WKWebView UI rendered in an isolated offscreen synthetic fixture. No real Codex account, private conversation, desktop capture or message submission is involved.** The usage values, reset timestamps, thresholds, pending count and connected banner are synthetic. The Chinese UI is shown; the product also supports English.
 

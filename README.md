@@ -1,75 +1,81 @@
 <p align="center">
-  <img src="desktop/icons/128x128@2x.png" alt="Codex Pacer 应用图标" width="104">
+  <img src="desktop/icons/128x128@2x.png" alt="Codex Pacer application icon" width="104">
 </p>
 <h1 align="center">Codex Pacer</h1>
-<p align="center"><strong>5 小时额度用完了？不用守着等重置，提前安排下一轮 Codex 工作。</strong></p>
-<p align="center">为已有对话写好下一步任务，按预计额度重置后的时间提前排好；到点重新核验，符合条件才入队。</p>
+<p align="center"><strong>Hit your five-hour Codex limit? Line up your next task before it resets.</strong></p>
+<p align="center">Write the next task for an existing conversation and schedule it for after the estimated reset. Pacer rechecks eligibility before queueing.</p>
 <p align="center">
-  <a href="https://github.com/Care-29/codex-pacer/releases/download/v0.1.0/Codex-Pacer-0.1.0-macos-arm64.dmg"><strong>⬇ 下载 DMG · Apple Silicon</strong></a>
-  &nbsp;·&nbsp; <a href="https://github.com/Care-29/codex-pacer/releases/tag/v0.1.0">版本发布页</a>
+  <a href="https://github.com/Care-29/codex-pacer/releases/download/v0.1.0/Codex-Pacer-0.1.0-macos-arm64.dmg"><strong>⬇ Download DMG · Apple Silicon</strong></a>
+  &nbsp;·&nbsp; <a href="https://github.com/Care-29/codex-pacer/releases/tag/v0.1.0">Release page</a>
   &nbsp;·&nbsp; <a href="https://github.com/Care-29/codex-pacer/releases/download/v0.1.0/SHA256SUMS">SHA-256</a>
 </p>
-<p align="center"><code>v0.1.0</code> · 早期预览 · Apple Silicon macOS · <a href="LICENSE">MIT</a></p>
-<p align="center"><a href="https://care-29.github.io/codex-pacer/"><strong>官网 / 使用文档</strong></a> · <a href="README.en.md">English</a> · <a href="docs/USER_GUIDE.zh-CN.md">使用手册</a> · <a href="docs/RELEASE.md">版本与安装</a> · <a href="docs/HOW_IT_WORKS.zh-CN.md">工作原理</a></p>
+<p align="center"><code>v0.1.0</code> · Early preview · Apple Silicon macOS · <a href="LICENSE">MIT</a></p>
+<p align="center"><a href="https://care-29.github.io/codex-pacer/en/"><strong>Website / User guide</strong></a> · <a href="README.zh-CN.md">简体中文</a> · <a href="docs/USER_GUIDE.en.md">User guide</a> · <a href="docs/RELEASE.md">Versions &amp; installation</a> · <a href="docs/HOW_IT_WORKS.en.md">How it works</a></p>
 
-> 早期预览采用 ad-hoc 签名，未经 Apple 公证。Gatekeeper 可能阻止打开；核验下载 SHA-256 并阅读[安装注意事项](docs/USER_GUIDE.zh-CN.md#安装和连接)后再判断是否使用。已实测 Apple Silicon / macOS 26.6.2。
+> This early preview is ad-hoc signed and not notarized by Apple. Gatekeeper may block launch; verify the downloaded SHA-256 and read the [installation precautions](docs/USER_GUIDE.en.md#install-and-connect) before use. Verified on Apple Silicon / macOS 26.6.2.
 
-## 界面预览
+## Interface preview
 
-| 额度与下一轮工作 | 操作演示（模拟数据，未发送） |
+| Usage and the next task | UI walkthrough (synthetic data, no message sent) |
 | :---: | :---: |
-| <img src="docs/public-media/01-full-overview.png" width="320" alt="完整展开浮窗，示例额度与待发列表"> | <img src="docs/public-media/06-window-walkthrough.gif" width="320" alt="完整操作演示，合成数据，未连接真实账户或发送消息"> |
+| <img src="docs/public-media/01-full-overview.png" width="320" alt="Complete expanded window with example quota and pending messages"> | <img src="docs/public-media/06-window-walkthrough.gif" width="320" alt="Complete walkthrough with synthetic data, no real account connection or message submission"> |
 
-| 条形额度浮窗 | 最小化双环 |
+| Collapsed usage bar | Minimized dual ring |
 | :---: | :---: |
-| <img src="docs/public-media/07-collapsed-window.png" width="300" alt="完整条形浮窗，模拟数据"> | <img src="docs/public-media/08-minimized-ring.png" width="54" alt="完整双环，模拟数据"> |
+| <img src="docs/public-media/07-collapsed-window.png" width="300" alt="Complete collapsed bar, synthetic data"> | <img src="docs/public-media/08-minimized-ring.png" width="54" alt="Complete dual ring, synthetic data"> |
 
-[完整设置、表单及截图](docs/MEDIA.md)
+[Settings, forms and complete screenshots](docs/MEDIA.md)
 
-## 主要功能
+## Features
 
-- **提前安排下一轮工作**：额度耗尽时为可核验的指定对话排好定时消息；按预计重置后的本地时间或延时安排，入队前可编辑、暂停、恢复、取消。
-- **额度速览**：5 小时和每周额度的剩余/已用比例、预计重置、刷新状态；支持展开面板、条形收起和双环最小化。
-- **额度保护**：两窗口独立设置剩余阈值，任一低于或等于阈值则暂停未入队消息，恢复后重新核验。
-- **消息历史**：按账号保存正文、投递和执行状态、版本以及尝试时间线；原生入队不等于执行完成。
-- **浮窗设置**：拖动、随 Codex 移动、置顶、主题和中英文切换；菜单栏唤回隐藏窗口。
+- **Line up your next task:** schedule a message to a verifiable conversation even when usage is exhausted. Choose a local time after the estimated reset or a delay; edit, pause, resume or cancel before queueing.
+- **Usage at a glance:** five-hour and weekly remaining or used percentages, estimated resets and refresh state; expanded panel, compact bar and dual-ring minimization.
+- **Limit protection:** independent remaining thresholds pause Pacer’s not-yet-queued messages when either is reached or crossed; recheck after recovery.
+- **Message history:** account-scoped text, independent delivery/execution states, versions and attempt timeline. Queue acceptance is not completion.
+- **Floating controls:** drag, follow Codex, stay on top, choose themes and switch Chinese or English; restore a hidden window via the menu bar.
 
-## 快速开始：提前安排额度恢复后的工作
+## Get started: plan the next task for after usage recovers
 
-**0.1.0 早期预览 · MIT 许可证**。提供 Apple Silicon DMG，Intel / universal 尚未验证。
+**0.1.0 early preview · MIT License.** Apple Silicon DMG available. Intel and universal builds remain unverified.
 
-已核实环境：Apple Silicon Mac、macOS 26.6.2；Codex 桌面端在标准应用程序目录运行并已登录。Pacer 必须成功核验当前账号和双额度。其他 macOS 版本、Intel、Windows、Linux 及所有 Codex 版本兼容性尚未验证。
+Verified environment: Apple Silicon Mac, macOS 26.6.2; Codex desktop running and signed in from the standard Applications location. Pacer must verify current identity and both usage windows. Other macOS versions, Intel, Windows, Linux and compatibility with all Codex versions remain unverified.
 
-1. 从上方下载 DMG 和 SHA256SUMS，将其放在同一目录，执行 `shasum -a 256 -c SHA256SUMS` 核验后再打开 DMG，把 Codex Pacer 拖入应用程序并启动。若系统提醒开发者无法验证，先查看[安装注意事项](docs/USER_GUIDE.zh-CN.md#安装和连接)。
-2. 假设 5 小时额度已用完，Pacer 显示预计 21:00 重置（示例）。确认当前账号和额度可核验。
-3. 打开「新建定时消息」，选定已有对话，写好下一步工作，例如「继续完成剩余测试」；选择指定时间 21:05，确认原生排队说明并保存。
-4. 可开启额度保护并设置两个剩余阈值。保持 Mac 唤醒、Pacer 与 Codex 运行；到点后若额度仍不足或保护未解除，任务继续等待，恢复且其他检查通过后才入队。
+1. Download the DMG and SHA256SUMS above into the same directory, verify using `shasum -a 256 -c SHA256SUMS`, then open the DMG, drag Codex Pacer to Applications and launch. If macOS cannot verify the developer, read the [installation precautions](docs/USER_GUIDE.en.md#install-and-connect).
+2. Suppose your five-hour allowance is exhausted and Pacer shows an estimated reset at 9:00 PM (example). Verify the current account and usage.
+3. Choose **New scheduled message**, select an existing conversation and write the next task, such as “Continue the remaining tests.” Choose 9:05 PM as the scheduled local time, acknowledge the native queue explanation and save.
+4. Optionally enable limit protection and set the two remaining thresholds. Keep the Mac awake and both apps running. If usage is still insufficient or protection is active at the scheduled time, the message waits; it is queued only after recovery and other checks pass.
 
-这里是按预计重置时间之后安排的定时任务，不是自动绑定真实重置事件。正常在线检查期间等待额度或保护恢复不计入错过时间；到期后若累计无法检查的时间超过 1 小时，则需重新安排。
+This schedules a time after the estimated reset; it is not a true reset-event trigger. Waiting for limits or protection during normal online checks does not consume the missed-send allowance. If Pacer misses checks for more than one hour in total after the deadline, reschedule the message.
 
-[完整使用手册与常见问题](docs/USER_GUIDE.zh-CN.md)
+[Complete user guide and FAQ](docs/USER_GUIDE.en.md)
 
-## 重要限制
+## How it works
 
-Pacer 使用本机 Codex 桌面索引和应用内置 CLI 核对账号、读取额度及提交原生队列，这些本地接口可能随着版本变化。只有账号、额度、目标和历史证据可以核验时才尝试发送。已入队可能需要打开原目标对话，不保证模型开始或回复，也不保证准确到秒执行或无人值守运行。普通模式不支持真实额度重置事件触发、主动中断原生任务或自动新建对话。Pacer 退出、Mac 睡眠、账号不匹配或读取过期时不能发送；结果不明不会自动重发。
+- **Connect:** launch the App Server subprocess using the signed-in Codex desktop app's bundled CLI; exchange JSON requests and responses over stdio and verify desktop and CLI account identity. No separate API key is required.
+- **Read:** use App Server for account, ordinary usage eligibility, five-hour and weekly usage and estimated resets; query local Codex SQLite indexes read-only for project and existing conversation metadata, not conversation bodies.
+- **Submit:** when a message is due and checks pass, verify the target via App Server's `thread/list`, submit to the native Codex queue with `thread/queue/add`, then verify the queue receipt. No simulated clicks, keystrokes or direct model API calls.
 
-## 从源码构建
+## Important limitations
 
-Apple Silicon macOS，安装 Xcode Command Line Tools、Rust/Cargo、Node.js 和 Python 3.11+（发布脚本需要 `tomllib`）。本机用 Node 22、Rust 1.100 构建；最低版本及全新机器安装尚未核验。
+These local interfaces are not stable public APIs and may change with Codex updates. Submission is attempted only with verifiable identity, quota, target and prior attempt evidence. Queued messages may wait until their original conversation is opened. Queue acceptance does not guarantee model execution, replies, precise timing or unattended operation. Genuine reset-event triggers, native interruption and automatic conversation creation are not supported in ordinary mode. Pacer cannot send when exited, asleep, identity mismatches or usage is stale. Ambiguous delivery is not automatically replayed.
+
+## Build from source
+
+On Apple Silicon macOS, install Xcode Command Line Tools, Rust/Cargo, Node.js and Python 3.11+ (`tomllib` is required by the release script). Node 22 and Rust 1.100 were used locally; minimum versions and clean-machine setup remain unverified.
 
 ```sh
 npm ci
 ./scripts/build-local.sh
 ```
 
-命令打印本地应用路径。DMG、测试和模拟方式见[发布说明](docs/RELEASE.md)、[本地开发](docs/DEVELOPMENT.md)。模拟测试不代表真实账号投递已通过。
+The command prints the local application path. See [release preparation](docs/RELEASE.md) for DMG, and [development](docs/DEVELOPMENT.md) for tests and simulations. Synthetic tests do not verify real account delivery.
 
-## 深入了解
+## Learn more
 
-- [中文使用手册](docs/USER_GUIDE.zh-CN.md) · [English guide](docs/USER_GUIDE.en.md)
-- [工作原理与隐私](docs/HOW_IT_WORKS.zh-CN.md) · [English overview](docs/HOW_IT_WORKS.en.md)
-- [发布候选及验证](docs/RELEASE.md)
+- [User guide](docs/USER_GUIDE.en.md) · [中文使用手册](docs/USER_GUIDE.zh-CN.md)
+- [How it works](docs/HOW_IT_WORKS.en.md) · [中文工作原理](docs/HOW_IT_WORKS.zh-CN.md)
+- [Release preparation and validation](docs/RELEASE.md)
 
-## 许可证
+## License
 
-Codex Pacer 自有代码采用 [MIT 许可证](LICENSE)。第三方依赖适用自身许可证，见[第三方声明](third-party/release-notices/README.md)。Codex Pacer 与 OpenAI 无官方隶属关系。
+Codex Pacer’s own code is provided under the [MIT License](LICENSE). Third-party dependencies retain their own licenses; see [third-party notices](third-party/release-notices/README.md). Codex Pacer is not affiliated with OpenAI.

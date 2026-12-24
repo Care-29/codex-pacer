@@ -1,6 +1,6 @@
 # Codex Pacer user guide
 
-[简体中文](USER_GUIDE.zh-CN.md) · [Home](../README.en.md) · [How it works](HOW_IT_WORKS.en.md)
+[简体中文](USER_GUIDE.zh-CN.md) · [Home](../README.md) · [How it works](HOW_IT_WORKS.en.md)
 
 ## Install and connect
 
@@ -52,4 +52,4 @@ Message history shows about 90 days of current-account records, with filters and
 | Trigger on reset, create threads, stop Codex? | Real reset triggers, automatic thread creation and native interruption are not available in ordinary mode. Demo features are not ordinary capabilities. |
 | Uninstall? | Quit and remove the app. Tasks, history and preferences remain in its dedicated local Application Support directory. Check unresolved items and backups before independently deleting data. |
 
-Pacer stores pending/history text in local account-partitioned SQLite. Do not share real usage, resets, conversation details, databases or diagnostic output. See [how it works](HOW_IT_WORKS.en.md).
+Pacer stores pending/history text and settings in permission-restricted, account-partitioned local SQLite, without claiming additional encryption. Pacer does not store sign-in credentials in its own database, dump raw interface responses or operate a separate cloud relay; submitted messages are processed by Codex services. Do not share real usage, resets, conversation details, databases or diagnostic output. See [how it works](HOW_IT_WORKS.en.md).
