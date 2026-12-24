@@ -10,6 +10,21 @@ Project-owned code is licensed under [MIT](../LICENSE). The downloadable DMG con
 
 项目自有代码采用 MIT；DMG 包含项目许可证、第三方声明与已识别运行时 MPL-2.0 依赖 `option-ext` 的未修改对应源码。不分发 Apple SDK、系统框架或 Codex 本体。预览版仅 ad-hoc 签名，未经 Developer ID 签名及 Apple 公证，使用须独立安装受支持的 Codex。
 
+## Versions & platform support / 版本及平台支持
+
+| Version / 版本 | Status / 状态 | Platform / 平台 | Downloads / 下载 |
+| --- | --- | --- | --- |
+| v0.1.0 | Early preview / 早期预览 | macOS Apple Silicon (arm64) | [DMG](https://github.com/Care-29/codex-pacer/releases/download/v0.1.0/Codex-Pacer-0.1.0-macos-arm64.dmg) · [SHA-256](https://github.com/Care-29/codex-pacer/releases/download/v0.1.0/SHA256SUMS) · [Release notes](https://github.com/Care-29/codex-pacer/releases/tag/v0.1.0) |
+
+| Platform | Verification / 验证状态 |
+| --- | --- |
+| Apple Silicon macOS 26.6.2 | Local build, mounting and isolated smoke tests passed / 本地构建、挂载与隔离 smoke 通过 |
+| Other Apple Silicon macOS versions | Not yet verified / 尚未验证 |
+| Intel Mac (x86_64), universal | No published build / 暂无可下载构建 |
+| Windows, Linux | Not supported by this release / 本版本不支持 |
+
+**What's included / 本版功能：** Five-hour and weekly usage monitoring; plan the next task when usage runs out; scheduled messages by a chosen time or delay; dual threshold protection; account-scoped history; floating-window themes, compact/ring states and bilingual UI. / 双额度查看、额度耗尽时提前安排下一轮工作、指定时间或延时消息、双额度保护、消息历史、浮窗主题与收起/双环形态、中英文界面。This is scheduled-time planning around the displayed estimated reset, not a true reset-event trigger. / 这是按预计重置时间安排的定时计划，并非真实重置事件触发。
+
 ## Download and install / 下载与安装
 
 Download the DMG and checksum file from the links above, save both in the same directory and verify:

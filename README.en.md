@@ -1,14 +1,30 @@
-# Codex Pacer
+<p align="center">
+  <img src="desktop/icons/128x128@2x.png" alt="Codex Pacer application icon" width="104">
+</p>
+<h1 align="center">Codex Pacer</h1>
+<p align="center"><strong>Hit your five-hour Codex limit? Line up your next task before it resets.</strong></p>
+<p align="center">Write the next task for an existing conversation and schedule it for after the estimated reset. Pacer rechecks eligibility before queueing.</p>
+<p align="center">
+  <a href="https://github.com/Care-29/codex-pacer/releases/download/v0.1.0/Codex-Pacer-0.1.0-macos-arm64.dmg"><strong>⬇ Download DMG · Apple Silicon</strong></a>
+  &nbsp;·&nbsp; <a href="https://github.com/Care-29/codex-pacer/releases/tag/v0.1.0">Release page</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Care-29/codex-pacer/releases/download/v0.1.0/SHA256SUMS">SHA-256</a>
+</p>
+<p align="center"><code>v0.1.0</code> · Early preview · Apple Silicon macOS · <a href="LICENSE">MIT</a></p>
+<p align="center"><a href="README.md">简体中文</a> · <a href="docs/USER_GUIDE.en.md">User guide</a> · <a href="docs/RELEASE.md">Versions &amp; installation</a> · <a href="docs/HOW_IT_WORKS.en.md">How it works</a></p>
 
-[简体中文](README.md) · [User guide](docs/USER_GUIDE.en.md) · [How it works](docs/HOW_IT_WORKS.en.md)
+> This early preview is ad-hoc signed and not notarized by Apple. Gatekeeper may block launch; verify the downloaded SHA-256 and read the [installation precautions](docs/USER_GUIDE.en.md#install-and-connect) before use. Verified on Apple Silicon / macOS 26.6.2.
 
-**Hit your five-hour Codex limit? Line up your next task before it resets.**
+## Interface preview
 
-Codex Pacer is an independent floating companion for Codex desktop on macOS. Even when your five-hour allowance is exhausted, if your account and usage can be verified, choose a conversation, write the next task and schedule a message for after the displayed estimated reset. Pacer rechecks usage and protection at the scheduled time and queues only when eligible. It neither increases your limits nor replaces Codex.
+| Usage and the next task | UI walkthrough (synthetic data, no message sent) |
+| :---: | :---: |
+| <img src="docs/public-media/01-full-overview.png" width="320" alt="Complete expanded window with example quota and pending messages"> | <img src="docs/public-media/06-window-walkthrough.gif" width="320" alt="Complete walkthrough with synthetic data, no real account connection or message submission"> |
 
-**[Download macOS DMG (Apple Silicon)](https://github.com/Care-29/codex-pacer/releases/download/v0.1.0/Codex-Pacer-0.1.0-macos-arm64.dmg)** · [SHA-256 checksums](https://github.com/Care-29/codex-pacer/releases/download/v0.1.0/SHA256SUMS)
+| Collapsed usage bar | Minimized dual ring |
+| :---: | :---: |
+| <img src="docs/public-media/07-collapsed-window.png" width="300" alt="Complete collapsed bar, synthetic data"> | <img src="docs/public-media/08-minimized-ring.png" width="54" alt="Complete dual ring, synthetic data"> |
 
-> v0.1.0 early preview: ad-hoc signed only, without Apple Developer ID signing or notarization. Gatekeeper may block launch. Only consider using a download from this repository after verifying its SHA-256.
+[Settings, forms and complete screenshots](docs/MEDIA.md)
 
 ## Features
 
@@ -17,20 +33,6 @@ Codex Pacer is an independent floating companion for Codex desktop on macOS. Eve
 - **Limit protection:** independent remaining thresholds pause Pacer’s not-yet-queued messages when either is reached or crossed; recheck after recovery.
 - **Message history:** account-scoped text, independent delivery/execution states, versions and attempt timeline. Queue acceptance is not completion.
 - **Floating controls:** drag, follow Codex, stay on top, choose themes and switch Chinese or English; restore a hidden window via the menu bar.
-
-## Interface preview
-
-<p align="center"><img src="docs/public-media/01-full-overview.png" width="370" alt="Complete expanded Codex Pacer window with synthetic limits and empty task list"></p>
-
-| Collapsed bar | Minimized ring |
-| --- | --- |
-| <img src="docs/public-media/07-collapsed-window.png" width="310" alt="Complete collapsed bar with synthetic data"> | <img src="docs/public-media/08-minimized-ring.png" width="54" alt="Complete dual ring with synthetic data"> |
-
-**UI walkthrough (synthetic data, no message sent)**
-
-![UI walkthrough (synthetic data, no message sent)](docs/public-media/06-window-walkthrough.gif)
-
-[Settings, forms and complete screenshots](docs/MEDIA.md)
 
 ## Get started: plan the next task for after usage recovers
 

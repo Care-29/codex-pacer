@@ -1,14 +1,30 @@
-# Codex Pacer
+<p align="center">
+  <img src="desktop/icons/128x128@2x.png" alt="Codex Pacer 应用图标" width="104">
+</p>
+<h1 align="center">Codex Pacer</h1>
+<p align="center"><strong>5 小时额度用完了？不用守着等重置，提前安排下一轮 Codex 工作。</strong></p>
+<p align="center">为已有对话写好下一步任务，按预计额度重置后的时间提前排好；到点重新核验，符合条件才入队。</p>
+<p align="center">
+  <a href="https://github.com/Care-29/codex-pacer/releases/download/v0.1.0/Codex-Pacer-0.1.0-macos-arm64.dmg"><strong>⬇ 下载 DMG · Apple Silicon</strong></a>
+  &nbsp;·&nbsp; <a href="https://github.com/Care-29/codex-pacer/releases/tag/v0.1.0">版本发布页</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Care-29/codex-pacer/releases/download/v0.1.0/SHA256SUMS">SHA-256</a>
+</p>
+<p align="center"><code>v0.1.0</code> · 早期预览 · Apple Silicon macOS · <a href="LICENSE">MIT</a></p>
+<p align="center"><a href="README.en.md">English</a> · <a href="docs/USER_GUIDE.zh-CN.md">使用手册</a> · <a href="docs/RELEASE.md">版本与安装</a> · <a href="docs/HOW_IT_WORKS.zh-CN.md">工作原理</a></p>
 
-[English](README.en.md) · [使用手册](docs/USER_GUIDE.zh-CN.md) · [工作原理](docs/HOW_IT_WORKS.zh-CN.md)
+> 早期预览采用 ad-hoc 签名，未经 Apple 公证。Gatekeeper 可能阻止打开；核验下载 SHA-256 并阅读[安装注意事项](docs/USER_GUIDE.zh-CN.md#安装和连接)后再判断是否使用。已实测 Apple Silicon / macOS 26.6.2。
 
-**5 小时额度用完了？不用守着等重置，提前安排下一轮 Codex 工作。**
+## 界面预览
 
-Codex Pacer 是 macOS 上的 Codex 桌面浮窗助手。即使 5 小时额度已经耗尽，只要账号和额度状态可核验，也可以先选好对话、写好下一步任务，按显示的预计重置时间安排稍后的定时消息。到点后 Pacer 复核额度和保护规则，符合条件才入队。它不增加额度，也不替代 Codex。
+| 额度与下一轮工作 | 操作演示（模拟数据，未发送） |
+| :---: | :---: |
+| <img src="docs/public-media/01-full-overview.png" width="320" alt="完整展开浮窗，示例额度与待发列表"> | <img src="docs/public-media/06-window-walkthrough.gif" width="320" alt="完整操作演示，合成数据，未连接真实账户或发送消息"> |
 
-**[下载 macOS DMG（Apple Silicon）](https://github.com/Care-29/codex-pacer/releases/download/v0.1.0/Codex-Pacer-0.1.0-macos-arm64.dmg)** · [SHA-256 校验文件](https://github.com/Care-29/codex-pacer/releases/download/v0.1.0/SHA256SUMS)
+| 条形额度浮窗 | 最小化双环 |
+| :---: | :---: |
+| <img src="docs/public-media/07-collapsed-window.png" width="300" alt="完整条形浮窗，模拟数据"> | <img src="docs/public-media/08-minimized-ring.png" width="54" alt="完整双环，模拟数据"> |
 
-> v0.1.0 早期预览：仅 ad-hoc 签名，未经过 Apple Developer ID 签名与公证，Gatekeeper 可能阻止打开。下载自本仓库并核验 SHA-256 后再判断是否使用。
+[完整设置、表单及截图](docs/MEDIA.md)
 
 ## 主要功能
 
@@ -17,20 +33,6 @@ Codex Pacer 是 macOS 上的 Codex 桌面浮窗助手。即使 5 小时额度已
 - **额度保护**：两窗口独立设置剩余阈值，任一低于或等于阈值则暂停未入队消息，恢复后重新核验。
 - **消息历史**：按账号保存正文、投递和执行状态、版本以及尝试时间线；原生入队不等于执行完成。
 - **浮窗设置**：拖动、随 Codex 移动、置顶、主题和中英文切换；菜单栏唤回隐藏窗口。
-
-## 界面预览
-
-<p align="center"><img src="docs/public-media/01-full-overview.png" width="370" alt="Codex Pacer 完整展开浮窗，模拟额度与空任务列表"></p>
-
-| 收起额度条 | 最小化圆环 |
-| --- | --- |
-| <img src="docs/public-media/07-collapsed-window.png" width="310" alt="完整条形浮窗，模拟数据"> | <img src="docs/public-media/08-minimized-ring.png" width="54" alt="完整双环，模拟数据"> |
-
-**操作演示（模拟数据，未发送）**
-
-![操作演示（模拟数据，未发送）](docs/public-media/06-window-walkthrough.gif)
-
-[完整设置、表单及截图](docs/MEDIA.md)
 
 ## 快速开始：提前安排额度恢复后的工作
 
