@@ -27,8 +27,7 @@ project license. See README.md and upstream-provenance.json for exact upstream e
 | npm | Build/dev; installed | 30 |
 | npm | Bundled UI candidate | 4 |
 | npm | Generated CSS input | 1 |
-| npm | Optional build/dev; absent | 1 |
-| npm | Optional build/dev; installed | 11 |
+| npm | Optional build/dev; installed | 12 |
 | npm | Other platform (build/dev) | 70 |
 
 | Ecosystem | Package | Version | Declared license | Scope | Notice status | Provenance | Collected paths | Public package source |
@@ -351,7 +350,7 @@ project license. See README.md and upstream-provenance.json for exact upstream e
 | npm | enhanced-resolve | 5.27.3 | MIT | Build/dev; installed | Package notice(s) | Installed registry package matching resolved version | npm-enhanced-resolve-5.27.3-c63666f4/LICENSE | https://www.npmjs.com/package/enhanced-resolve/v/5.27.3 |
 | npm | esbuild | 0.28.2 | MIT | Build/dev; installed | Package notice(s) | Installed registry package matching resolved version | npm-esbuild-0.28.2-c0bca85e/LICENSE.md | https://www.npmjs.com/package/esbuild/v/0.28.2 |
 | npm | fdir | 6.5.0 | MIT | Build/dev; installed | Package notice(s) | Installed registry package matching resolved version | npm-fdir-6.5.0-2b5fa8f5/LICENSE | https://www.npmjs.com/package/fdir/v/6.5.0 |
-| npm | fsevents | 2.3.3 | MIT | Optional build/dev; absent | Cached npm notice(s) | Exact lockfile integrity verified tarball | npm-fsevents-2.3.3-e0a54ee2/LICENSE | https://www.npmjs.com/package/fsevents/v/2.3.3 |
+| npm | fsevents | 2.3.3 | MIT | Optional build/dev; installed | Package notice(s) | Installed registry package matching resolved version | npm-fsevents-2.3.3-e0a54ee2/LICENSE | https://www.npmjs.com/package/fsevents/v/2.3.3 |
 | npm | graceful-fs | 4.2.12 | BlueOak-1.0.0 | Build/dev; installed | Package notice(s) | Installed registry package matching resolved version | npm-graceful-fs-4.2.12-d490a6d4/LICENSE.md | https://www.npmjs.com/package/graceful-fs/v/4.2.12 |
 | npm | jiti | 2.7.0 | MIT | Build/dev; installed | Package notice(s) | Installed registry package matching resolved version | npm-jiti-2.7.0-3fa9a035/LICENSE | https://www.npmjs.com/package/jiti/v/2.7.0 |
 | npm | lightningcss | 1.33.0 | MPL-2.0 | Build/dev; installed | Package notice(s) | Installed registry package matching resolved version | npm-lightningcss-1.33.0-d7bbb9c5/LICENSE | https://www.npmjs.com/package/lightningcss/v/1.33.0 |
