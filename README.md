@@ -18,13 +18,15 @@ Codex Pacer 是 macOS 上的 Codex 桌面浮窗助手。即使 5 小时额度已
 
 <p align="center"><img src="docs/public-media/01-full-overview.png" width="370" alt="Codex Pacer 完整展开浮窗，模拟额度与空任务列表"></p>
 
-> 演示为实际 AppKit 浮窗与 WebView 界面的离屏合成数据截图，未连接真实 Codex，未发送消息。显示的额度、重置时间和「已连接」均为模拟状态。
-
 | 收起额度条 | 最小化圆环 |
 | --- | --- |
 | <img src="docs/public-media/07-collapsed-window.png" width="310" alt="完整条形浮窗，模拟数据"> | <img src="docs/public-media/08-minimized-ring.png" width="54" alt="完整双环，模拟数据"> |
 
-[查看完整操作演示 GIF（未发送）](docs/public-media/06-window-walkthrough.gif) · [完整设置、表单及截图](docs/MEDIA.md)
+**操作演示（模拟数据，未发送）**
+
+![操作演示（模拟数据，未发送）](docs/public-media/06-window-walkthrough.gif)
+
+[完整设置、表单及截图](docs/MEDIA.md)
 
 ## 快速开始：提前安排额度恢复后的工作
 

@@ -18,13 +18,15 @@ Codex Pacer is an independent floating companion for Codex desktop on macOS. Eve
 
 <p align="center"><img src="docs/public-media/01-full-overview.png" width="370" alt="Complete expanded Codex Pacer window with synthetic limits and empty task list"></p>
 
-> Actual AppKit and WebView UI rendered offscreen with synthetic demo data. No real Codex connection or message submission. Usage, reset times and the displayed connected state are simulated.
-
 | Collapsed bar | Minimized ring |
 | --- | --- |
 | <img src="docs/public-media/07-collapsed-window.png" width="310" alt="Complete collapsed bar with synthetic data"> | <img src="docs/public-media/08-minimized-ring.png" width="54" alt="Complete dual ring with synthetic data"> |
 
-[Full UI walkthrough GIF (no message sent)](docs/public-media/06-window-walkthrough.gif) · [Settings, forms and complete screenshots](docs/MEDIA.md)
+**UI walkthrough (synthetic data, no message sent)**
+
+![UI walkthrough (synthetic data, no message sent)](docs/public-media/06-window-walkthrough.gif)
+
+[Settings, forms and complete screenshots](docs/MEDIA.md)
 
 ## Get started: plan the next task for after usage recovers
 
