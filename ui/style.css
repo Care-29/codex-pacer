@@ -1343,6 +1343,13 @@ p[role='status']:empty {
   display: none;
 }
 
+.capsule-idle-hint {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
 .quota-issue {
   display: flex;
   align-items: center;

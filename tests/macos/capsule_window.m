@@ -383,6 +383,29 @@ int main(void) {
         checkDock(host);
         trackFrame(NSScreen.mainScreen.frame);
         assert(NSContainsRect(visible,panel.frame));
+        // Exercise a real AppKit resize animation without a live idle timer,
+        // mouse movement or touching another process. The window number and
+        // focus stay unchanged while the same shell changes presentation.
+        testing=YES;
+        PacerCapsuleSet(PacerCapsulePrefs() | 128);
+        testing=NO;
+        NSRect fullFrame=panel.frame;
+        __block NSUInteger idleFrames=0;
+        id idleMonitor=[NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidResizeNotification
+            object:panel queue:nil usingBlock:^(NSNotification *n){(void)n;if(idleMorphing)idleFrames++;}];
+        [NSNotificationCenter.defaultCenter postNotificationName:NSMenuDidBeginTrackingNotification object:capsuleMenu];
+        assert(!idleEligible());
+        idleTick(100,idleEligible(),NO,NO);idleTick(105,idleEligible(),NO,NO);
+        assert(!idleMinimized);
+        [NSNotificationCenter.defaultCenter postNotificationName:NSMenuDidEndTrackingNotification object:capsuleMenu];
+        assert(idleEligible());
+        idleTick(106,YES,NO,NO);idleTick(109,YES,NO,NO);
+        assert(idleMinimized&&panel.windowNumber==number&&NSWidth(panel.frame)==idleDiameter&&miniView.visibleRect.size.width==idleDiameter);
+        assert(!miniView.hidden&&summary.hidden);
+        idleTick(110,YES,YES,NO);
+        assert(!idleMinimized&&NSEqualRects(fullFrame,panel.frame)&&panel.windowNumber==number&&!summary.hidden&&miniView.hidden&&idleFrames>1);
+        [NSNotificationCenter.defaultCenter removeObserver:idleMonitor];
+        PacerCapsuleSet(PacerCapsulePrefs() & ~128);
         sessionActive=NO;
         render();
         assert(!panel.visible);

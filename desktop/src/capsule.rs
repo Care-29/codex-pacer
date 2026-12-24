@@ -155,7 +155,7 @@ pub fn capsule_prefs() -> i32 {
 }
 #[tauri::command]
 pub fn set_capsule_prefs(value: i32) -> Result<(), &'static str> {
-    if !(0..=126).contains(&value) || value & 3 == 3 {
+    if !(0..=254).contains(&value) || value & 3 == 3 {
         return Err("invalid_input");
     }
     unsafe { PacerCapsuleSet(value) };

@@ -97,6 +97,7 @@ export function CapsuleControls() {
               [64, t.detach],
               [8, t.alwaysTop],
               [16, t.hide],
+              [128, t.idleMini],
             ] as const
           ).map(([bit, label]) => (
             <label key={bit} className="check-row">
@@ -107,7 +108,7 @@ export function CapsuleControls() {
                 disabled={saving}
                 onChange={() => void change(v ^ bit)}
               />
-              <span>{label}</span>
+              <span>{label}{bit === 128 && <small className="capsule-idle-hint">{t.idleMiniHint}</small>}</span>
             </label>
           ))}
         </>
