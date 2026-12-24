@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{path::PathBuf, time::Duration};
 pub type Res<T> = Result<T, &'static str>;
+mod rpc_directory;
 pub mod sidebar;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -128,23 +129,25 @@ pub fn directory(owner: &Identity) -> Res<Vec<Thread>> {
     read_directory(&c, owner)
 }
 
+// The local database is an ownership index, not the primary UI directory.
+// RPC account visibility is broader than strict creator/workspace ownership,
+// and RPC does not expose the creator IDs. Share the exact ownership predicate
+// between candidate enumeration and any compatibility metadata lookup.
+const THREAD_SCOPE: &str = "creator_user_id=?1 AND creator_account_id=?2 AND originator='Codex Desktop'
+               AND archived=0 AND attached_thread_parent_id IS NULL
+               AND source='vscode' AND COALESCE(thread_source,'') NOT IN ('guardian_review','subagent')";
+
 fn read_directory(c: &Connection, owner: &Identity) -> Res<Vec<Thread>> {
     let ambiguous:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM threads WHERE originator='Codex Desktop' AND creator_user_id=? AND creator_account_id IS NOT NULL AND creator_account_id<>?)",params![owner.user,owner.account],|r|r.get(0)).map_err(|_|"desktop_index")?;
     if ambiguous {
         return Err("workspace");
     }
-    // Internal reviews and agents also have the Desktop originator and can
-    // lack a parent link. Older desktop chats may have no thread_source.
+    // Only ID and exact cwd prove the previously authorized target. Do not
+    // select titles or updated metadata unless compatibility requires them.
     let mut q = c
-        .prepare(
-            "SELECT id, cwd, substr(COALESCE(NULLIF(name,''),NULLIF(title,''),'未命名对话'),1,100),
-                    updated_at
-             FROM threads
-             WHERE creator_user_id=? AND creator_account_id=? AND originator='Codex Desktop'
-               AND archived=0 AND attached_thread_parent_id IS NULL
-               AND source='vscode' AND COALESCE(thread_source,'') NOT IN ('guardian_review','subagent')
-             ORDER BY updated_at DESC, id",
-        )
+        .prepare(&format!(
+            "SELECT id,cwd FROM threads WHERE {THREAD_SCOPE} ORDER BY updated_at DESC,id"
+        ))
         .map_err(|_| "desktop_index")?;
     let rows = q
         .query_map(params![owner.user, owner.account], |row| {
@@ -154,14 +157,47 @@ fn read_directory(c: &Connection, owner: &Identity) -> Res<Vec<Thread>> {
                 project: None,
                 history_project_id: None,
                 project_name: None,
-                title: row.get(2)?,
-                updated: row.get(3)?,
+                title: String::new(),
+                updated: 0,
             })
         })
         .map_err(|_| "desktop_index")?;
     rows.collect::<Result<Vec<_>, _>>()
         .map_err(|_| "desktop_index")
 }
+
+fn complete_labels(c: &Connection, owner: &Identity, rows: &mut [Thread]) -> Res<()> {
+    // Missing RPC names and bounded/unsupported bulk listing can use the old
+    // display metadata for exactly the account-bound candidates. No extra
+    // chat is admitted by this lookup. Missing or changed rows fail closed.
+    if rows.iter().any(|t| t.title.is_empty() || t.updated == 0) {
+        let mut q = c
+            .prepare(&format!(
+                "SELECT substr(COALESCE(NULLIF(name,''),NULLIF(title,''),'未命名对话'),1,100),
+                    updated_at FROM threads WHERE {THREAD_SCOPE} AND id=?3 AND cwd=?4"
+            ))
+            .map_err(|_| "desktop_index")?;
+        for t in rows
+            .iter_mut()
+            .filter(|t| t.title.is_empty() || t.updated == 0)
+        {
+            let (title, at): (String, i64) = q
+                .query_row(params![owner.user, owner.account, t.id, t.cwd], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .map_err(|_| "desktop_index")?;
+            if t.title.is_empty() {
+                t.title = title;
+            }
+            if t.updated == 0 {
+                t.updated = at;
+            }
+        }
+    }
+    rows.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| a.id.cmp(&b.id)));
+    Ok(())
+}
+
 fn verify(rpc: &mut Rpc, owner: Identity) -> Res<Verified> {
     let who = json!({"refreshToken":false});
     let limits = json!({"excludeResetCreditDetails":true});
@@ -209,7 +245,26 @@ pub fn history_target(v: &Verified, target: &str) -> codex_pacer_core::history::
 pub fn poll(owner: Identity) -> Res<Verified> {
     let expected = owner.clone();
     let mut v = usage::server_checked(
-        move |mut input, out| usage::connected(&mut input, out, |rpc| verify(rpc, owner)),
+        move |mut input, out| {
+            usage::connected(&mut input, out, |rpc| {
+                let mut v = verify(rpc, owner)?;
+                // The local index establishes ownership; the scoped App Server
+                // listing is the primary source for current conversation metadata.
+                // Never widen the allowed IDs to the RPC's account-visible history.
+                v.threads = rpc_directory::refresh(rpc, v.threads)?;
+                if v.threads
+                    .iter()
+                    .any(|t| t.title.is_empty() || t.updated == 0)
+                {
+                    let index = db("state_5.sqlite")?;
+                    complete_labels(&index, &v.owner, &mut v.threads)?;
+                }
+                if host()? != v.owner {
+                    return Err("changed");
+                }
+                Ok(v)
+            })
+        },
         || {
             if host()? == expected {
                 Ok(())
@@ -265,9 +320,12 @@ pub fn submit(
                 6,
                 "thread/list",
                 json!({"currentAccountOnly":true,"includedThreadIds":[target],"archived":false,"useStateDbOnly":true,"limit":1}),
-            )?;
+            ).map_err(|reason| if reason == "directory_unsupported" { "read_failed" } else { reason })?;
             let rows = page["data"].as_array().ok_or("target")?;
-            if rows.len() != 1 || rows[0]["id"] != target || rows[0]["cwd"] != t.cwd {
+            if rows.len() != 1
+                || !rpc_directory::target_matches(&rows[0], t)
+                || page.get("nextCursor").is_some_and(|v| !v.is_null())
+            {
                 return Err("target");
             }
             let user = rpc(7, "account/read", json!({"refreshToken":false}))?;
@@ -300,7 +358,9 @@ pub(super) fn queue(rpc: &mut Rpc, a: &Attempt, body: &str) -> Res<String> {
         return Err("queue_receipt_mismatch");
     }
     // Only the verified queue item id is persisted, never the echoed body.
-    let id = result["queuedSubmission"]["id"].as_str().ok_or("queue_receipt_mismatch")?;
+    let id = result["queuedSubmission"]["id"]
+        .as_str()
+        .ok_or("queue_receipt_mismatch")?;
     if id.len() > 1024 || id.trim().is_empty() || id.contains('\0') {
         return Err("queue_receipt_mismatch");
     }
@@ -378,12 +438,32 @@ mod tests {
                 ('foreign','vscode','user',0,NULL,'someone-else');",
         )
         .unwrap();
-        let rows = read_directory(&c, &synthetic().owner).unwrap();
+        let owner = synthetic().owner;
+        let mut rows = read_directory(&c, &owner).unwrap();
+        assert!(rows.iter().all(|t| t.title.is_empty() && t.updated == 0));
+        complete_labels(&c, &owner, &mut rows).unwrap();
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].id, "chat");
         assert_eq!(rows[0].title, "Guardian review");
         assert_eq!(rows[1].id, "old");
         assert_eq!(rows[1].title, "original");
+        // Only missing labels are read. A verified RPC name and timestamp win.
+        rows[0].title = "server title".into();
+        rows[0].updated = 10;
+        rows[1].title.clear();
+        rows[1].updated = 9;
+        complete_labels(&c, &owner, &mut rows).unwrap();
+        assert_eq!(rows[0].title, "server title");
+        assert_eq!(rows[0].updated, 10);
+        assert_eq!(rows[1].title, "original");
+        assert_eq!(rows[1].updated, 9);
+        rows[1].title.clear();
+        c.execute(
+            "UPDATE threads SET creator_account_id='changed' WHERE id='old'",
+            [],
+        )
+        .unwrap();
+        assert!(complete_labels(&c, &owner, &mut rows).is_err());
     }
 
     #[test]

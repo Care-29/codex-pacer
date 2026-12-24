@@ -51,9 +51,13 @@
 
 ## 工作原理
 
-- **接入**：启动已登录 Codex 桌面端自带 CLI 的 App Server 子进程，通过 stdio 交换 JSON 请求与响应，核验桌面身份与 CLI 账号，无需单独配置 API Key。
-- **读取**：通过 App Server 查询账号、普通用量许可、5 小时及每周额度和预计重置时间；只读查询本机 Codex SQLite 索引取得项目与已有对话元数据，不读取对话正文。
-- **发送**：到期并通过核验后，通过 App Server 的 `thread/list` 确认目标、`thread/queue/add` 提交消息到 Codex 原生队列，并核对入队回执。不模拟点击或键盘，也不直接调用模型 API。
+下图说明当前 `main` 分支源码。已发布 v0.1.0 DMG 仍以旧版只读本地索引为会话目录来源；RPC 优先改造尚未随 DMG 发布。
+
+<p align="center"><img src="docs/public-media/how-it-works.zh-CN.svg" width="780" alt="Codex Pacer 通过 stdio 接入内置 App Server，核验当前账号与会话，随后在到期时向 Codex 原生队列提交消息"></p>
+
+- **接入**：启动已登录 Codex 桌面端自带 CLI 的 App Server 独立子进程，以 stdio 传输 JSON-RPC 风格消息，交叉核验桌面、CLI 与工作区身份，无需单独 API Key。
+- **读取**：通过 App Server 查询账号和 5 小时、每周额度；优先以 `thread/list` 读取会话名称与更新时间，只查询经本机索引验证的会话 ID 和目录。SQLite 仍是只读所有权及项目侧边栏兼容证据，实验性 `project/list` 暂不能权威对应桌面项目；忽略 RPC 返回的消息预览，不请求完整对话历史。
+- **发送**：到期且核验通过后，通过 `thread/list` 确认精确目标，再用实验性 `thread/queue/add` 将正文提交到 Codex 原生队列，匹配回执才确认入队。不模拟点击或直接调用模型 API。
 
 ## 重要限制
 

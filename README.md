@@ -51,9 +51,13 @@ This schedules a time after the estimated reset; it is not a true reset-event tr
 
 ## How it works
 
-- **Connect:** launch the App Server subprocess using the signed-in Codex desktop app's bundled CLI; exchange JSON requests and responses over stdio and verify desktop and CLI account identity. No separate API key is required.
-- **Read:** use App Server for account, ordinary usage eligibility, five-hour and weekly usage and estimated resets; query local Codex SQLite indexes read-only for project and existing conversation metadata, not conversation bodies.
-- **Submit:** when a message is due and checks pass, verify the target via App Server's `thread/list`, submit to the native Codex queue with `thread/queue/add`, then verify the queue receipt. No simulated clicks, keystrokes or direct model API calls.
+The diagram describes the current `main` source. The published v0.1.0 DMG still uses the previous local-index-first conversation directory; the RPC-first change has not been released.
+
+<p align="center"><img src="docs/public-media/how-it-works.en.svg" width="780" alt="Codex Pacer connects to the bundled App Server using stdio, verifies scoped conversation metadata, then schedules and submits to the native Codex queue"></p>
+
+- **Connect:** use the signed-in Codex desktop app's bundled CLI App Server subprocess over stdio JSON-RPC-style messages. Verify desktop, CLI and workspace identity; no separate API key.
+- **Read:** query account and five-hour/weekly usage via App Server, and prefer `thread/list` for titles and update times, restricted to locally verified conversation IDs and working directories. Read-only SQLite remains necessary for ownership and project/sidebar compatibility: experimental `project/list` does not yet provide an authoritative mapping to the desktop projects. Ignore RPC message previews; never request full conversation history.
+- **Submit:** when due and checks pass, verify the exact target via `thread/list` and submit text to the native Codex queue using experimental `thread/queue/add`. Confirm a matching receipt; no simulated clicks or direct model API calls.
 
 ## Important limitations
 
