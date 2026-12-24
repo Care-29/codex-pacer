@@ -10,7 +10,7 @@
   &nbsp;·&nbsp; <a href="https://github.com/Care-29/codex-pacer/releases/download/v0.1.0/SHA256SUMS">SHA-256</a>
 </p>
 <p align="center"><code>v0.1.0</code> · 早期预览 · Apple Silicon macOS · <a href="LICENSE">MIT</a></p>
-<p align="center"><a href="README.en.md">English</a> · <a href="docs/USER_GUIDE.zh-CN.md">使用手册</a> · <a href="docs/RELEASE.md">版本与安装</a> · <a href="docs/HOW_IT_WORKS.zh-CN.md">工作原理</a></p>
+<p align="center"><a href="https://care-29.github.io/codex-pacer/"><strong>官网 / 使用文档</strong></a> · <a href="README.en.md">English</a> · <a href="docs/USER_GUIDE.zh-CN.md">使用手册</a> · <a href="docs/RELEASE.md">版本与安装</a> · <a href="docs/HOW_IT_WORKS.zh-CN.md">工作原理</a></p>
 
 > 早期预览采用 ad-hoc 签名，未经 Apple 公证。Gatekeeper 可能阻止打开；核验下载 SHA-256 并阅读[安装注意事项](docs/USER_GUIDE.zh-CN.md#安装和连接)后再判断是否使用。已实测 Apple Silicon / macOS 26.6.2。
 
