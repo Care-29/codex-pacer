@@ -36,6 +36,10 @@ pub struct Thread {
     cwd: String,
     // Filled only for display. Project roots can differ from the actual cwd.
     pub project: Option<String>,
+    #[serde(skip)]
+    history_project_id: Option<String>,
+    #[serde(skip)]
+    project_name: Option<String>,
     title: String,
     updated: i64,
 }
@@ -148,6 +152,8 @@ fn read_directory(c: &Connection, owner: &Identity) -> Res<Vec<Thread>> {
                 id: row.get(0)?,
                 cwd: row.get(1)?,
                 project: None,
+                history_project_id: None,
+                project_name: None,
                 title: row.get(2)?,
                 updated: row.get(3)?,
             })
@@ -179,8 +185,34 @@ fn verify(rpc: &mut Rpc, owner: Identity) -> Res<Verified> {
         threads,
     })
 }
+pub fn history_target(v: &Verified, target: &str) -> codex_pacer_core::history::TargetInfo {
+    v.threads
+        .iter()
+        .find(|t| t.id == target)
+        .map(|t| codex_pacer_core::history::TargetInfo {
+            title: Some(t.title.clone()),
+            project_id: t.history_project_id.clone().filter(|id| id.len() <= 1024),
+            project_name: t
+                .project_name
+                .as_ref()
+                .map(|name| name.chars().take(256).collect()),
+        })
+        .unwrap_or_default()
+}
 pub fn poll(owner: Identity) -> Res<Verified> {
-    usage::server(move |mut input, out| usage::connected(&mut input, out, |rpc| verify(rpc, owner)))
+    let mut v = usage::server(move |mut input, out| usage::connected(&mut input, out, |rpc| verify(rpc, owner)))?;
+    // Display-only project snapshot; absence of sidebar metadata does not
+    // change the verified target list or dispatch eligibility.
+    let _ = sidebar::load(&v.owner, &mut v.threads);
+    // Keep ordinary directory semantics unchanged: project membership is only
+    // returned to the UI after its current independent display read.
+    for t in &mut v.threads {
+        t.history_project_id = t.project.take();
+    }
+    if host()? != v.owner {
+        return Err("changed");
+    }
+    Ok(v)
 }
 pub fn eligible(v: &Verified) -> bool {
     let n = now();
@@ -204,7 +236,7 @@ pub fn submit(
     owner: Identity,
     target: String,
     claim: impl FnOnce(&Verified) -> Res<(Attempt, String)> + Send + 'static,
-) -> Res<Attempt> {
+) -> Res<(Attempt, String)> {
     usage::server(move |mut input, out| {
         usage::connected(&mut input, out, |rpc| {
             let v = verify(rpc, owner)?;
@@ -233,24 +265,29 @@ pub fn submit(
             if a.target != target || host()? != v.owner || !eligible(&v) {
                 return Err("unknown");
             }
-            queue(rpc, &a, &body)?;
+            let queue_id = queue(rpc, &a, &body)?;
             if host()? != v.owner {
                 return Err("unknown");
             }
-            Ok(a)
+            Ok((a, queue_id))
         })
     })
 }
-pub(super) fn queue(rpc: &mut Rpc, a: &Attempt, body: &str) -> Res<()> {
+pub(super) fn queue(rpc: &mut Rpc, a: &Attempt, body: &str) -> Res<String> {
     let result = rpc(
         8,
         "thread/queue/add",
         json!({"threadId":a.target,"clientUserMessageId":a.id,"input":[{"type":"text","text":body}]}),
     )?;
     if !receipt(&result, &a.id, body) {
-        return Err("unknown");
+        return Err("queue_receipt_mismatch");
     }
-    Ok(())
+    // Only the verified queue item id is persisted, never the echoed body.
+    let id = result["queuedSubmission"]["id"].as_str().ok_or("queue_receipt_mismatch")?;
+    if id.len() > 1024 || id.trim().is_empty() || id.contains('\0') {
+        return Err("queue_receipt_mismatch");
+    }
+    Ok(id.to_owned())
 }
 #[cfg(test)]
 pub fn synthetic() -> Verified {
@@ -272,6 +309,8 @@ pub fn synthetic() -> Verified {
             id: "t".into(),
             cwd: "p".into(),
             project: None,
+            history_project_id: None,
+            project_name: None,
             title: "title".into(),
             updated: 1,
         }],

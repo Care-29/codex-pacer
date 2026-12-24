@@ -236,3 +236,37 @@ fn migration_v7_has_no_invented_history_and_existing_open_attempt_is_preserved()
     assert_eq!(d.record.status, Status::UserConfirmed);
     assert!(d.attempts.items[0].started_at.is_none());
 }
+
+#[test]
+fn exact_attempt_identity_and_reason_allowlist_are_enforced() {
+    let mut r = Runtime::new(Store::memory().unwrap());
+    let e = bind(&mut r, "desktop/a");
+    task(&mut r, &e, "id", None, "fixture", 10);
+    let a = r.begin_dispatch(&e, "id", 1, &info(), 15).unwrap();
+    let fake = codex_pacer_core::Attempt {
+        target: "not-target".into(),
+        ..a.clone()
+    };
+    assert!(r.dispatch_error(&e, &fake, "read_timeout", 16).is_err());
+    r.dispatch_error(&e, &a, "unclassified raw synthetic response", 16)
+        .unwrap();
+    let d = r.dispatch_detail(&e, "id", None, 0, 17).unwrap();
+    assert_eq!(d.attempts.items[0].reason.as_deref(), Some("other"));
+    r.cancel_dispatch(&e, "id", 1, &info(), 18).unwrap();
+    assert!(r
+        .save_message(
+            &e,
+            Message {
+                id: "id".into(),
+                version: None,
+                target: "target".into(),
+                body: "different fixture".into(),
+                when: When::After { seconds: 5 },
+                accept_queue: true
+            },
+            19
+        )
+        .is_err());
+    let d = r.dispatch_detail(&e, "id", None, 0, 19).unwrap();
+    assert_eq!(d.message.body, "fixture");
+}

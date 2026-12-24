@@ -66,7 +66,8 @@ pub fn connected<T>(
                 continue;
             }
             if msg.get("error").is_some() {
-                return Err("read_failed");
+                // A queue RPC error is observable but cannot prove non-delivery.
+                return Err(if method == "thread/queue/add" { "queue_rpc_error" } else { "read_failed" });
             }
             if id == 1 {
                 writeln!(input, "{}", json!({"method":"initialized","params":{}}))
@@ -194,6 +195,12 @@ pub fn finish_usage_test(app: tauri::AppHandle, s: State<'_, Check>, ok: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn queue_rpc_error_is_classified_without_raw_response() {
+        let wire=b"{\"id\":1,\"result\":{}}\n{\"id\":8,\"error\":{\"message\":\"synthetic private error text\"}}\n";
+        let actual=connected(&mut Vec::new(),&wire[..],|rpc|rpc(8,"thread/queue/add",json!({})));
+        assert_eq!(actual.unwrap_err(),"queue_rpc_error");
+    }
     fn wire() -> Value {
         json!({"accountId":"synthetic-owner","rateLimits":{"primary":{"windowDurationMins":10080,"usedPercent":90,"resetsAt":200},"secondary":{"windowDurationMins":300,"usedPercent":25,"resetsAt":190}}})
     }

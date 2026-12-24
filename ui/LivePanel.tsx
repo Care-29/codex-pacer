@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { api, plansApi, type Plan, type Snapshot, type Task, type UsageSample } from './ipc';
 import type { Rule } from './guards';
 import { CapsuleControls } from './CapsuleControls';
+import { HistoryPanel, historyLabel } from './HistoryPanel';
 import { Select } from './Select';
 import { DateTimePicker } from './DateTimePicker';
 import { MascotLogo } from './MascotLogo';
@@ -37,6 +38,7 @@ export const live = {
   refresh: () => invoke<void>('live_refresh'),
   save: (epoch: string, message: Message) => invoke<number>('live_save', { epoch, message }),
   ack: (epoch: string, id: string) => invoke<void>('live_ack', { epoch, id }),
+  cancel: (epoch: string, task: Task) => invoke<void>('live_cancel', { epoch, id: task.id, version: task.version }),
   limits: (epoch: string, revision: number, five: number, week: number) =>
     invoke<void>('live_limits', { epoch, revision, five, week }),
 };
@@ -151,6 +153,7 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
   const [locale] = useLocale();
   const t = copy[locale].live;
   const appText = copy[locale].app;
+  const [showHistory, setShowHistory] = useState(false);
   const [draft, D] = useState<Draft | null>(null),
     [acknowledged, acknowledge] = useState(false),
     [savedHere, setSavedHere] = useState(false),
@@ -246,6 +249,7 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
 
   const openCompose = (quick = false) => {
     if (!ready || inFlight.current) return;
+    setShowHistory(false);
     N('');
     A(null);
     setConfirmDiscard(false);
@@ -444,8 +448,11 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
       : ready
         ? t.statusReady
         : (t.errors[v.status] ?? t.statusVerifying);
+  const historyVisible = showHistory && !draft && s.mode === 'Ready';
+  useEffect(() => { if (s.mode !== 'Ready') setShowHistory(false); }, [s.mode]);
   const homePaneClass = [
     'panel-pane home-pane',
+    historyVisible ? 'is-hidden' : '',
     draft ? (navPhase === 'entering' ? 'is-leaving-enter' : 'is-hidden') : navPhase === 'returning' ? 'is-entering-back' : '',
   ]
     .filter(Boolean)
@@ -490,7 +497,7 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
         </div>
       </header>
       <div className="panel-stage">
-        <section className={homePaneClass} aria-hidden={!!draft}>
+        <section className={homePaneClass} aria-hidden={!!draft || historyVisible}>
           {q && (
             <div className="balances">
               <Quota label={t.quota5h} n={q.five} reset={q.five_reset} barStyle={theme.barStyle} locale={locale} />
@@ -522,6 +529,7 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
             </button>
           </div>
           {note && <p role="status">{note}</p>}
+          <div className="history-entry"><button type="button" disabled={s.mode !== 'Ready'} onClick={() => setShowHistory(true)}>{historyLabel(locale)}</button></div>
           {ready && !s.tasks.length && (
             <div className="empty">
               <div className="empty-icon" aria-hidden="true">
@@ -584,7 +592,7 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
                             onClick={() =>
                               void run(async () => {
                                 if (action.ack) await live.ack(s.epoch, action.ack);
-                                else await api.remove(s.epoch, action.t);
+                                else await live.cancel(s.epoch, action.t);
                                 A(null);
                               }, t.removed)
                             }
@@ -669,7 +677,9 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
           </footer>
         </section>
 
-        {!draft && navPhase === 'returning' && leavingCompose && (
+        {historyVisible && <HistoryPanel key={s.epoch} epoch={s.epoch} locale={locale} pending={v.pending} onBack={() => setShowHistory(false)} />}
+
+        {!draft && !historyVisible && navPhase === 'returning' && leavingCompose && (
           <section className="panel-pane compose-pane is-leaving-back" aria-hidden="true">
             <div className="compose-nav">
               <div className="compose-nav-left">

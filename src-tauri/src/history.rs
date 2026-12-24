@@ -120,6 +120,8 @@ fn safe_reason(s: &str) -> &'static str {
     match s {
         "read_timeout" => "read_timeout",
         "read_failed" => "read_failed",
+        "queue_rpc_error" => "queue_rpc_error",
+        "queue_receipt_mismatch" => "queue_receipt_mismatch",
         "network_error" => "network_error",
         "rate_limited" => "rate_limited",
         "service_unavailable" => "service_unavailable",

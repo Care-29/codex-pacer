@@ -7,6 +7,7 @@ use crate::{
 };
 use codex_pacer_core::{
     guard::{Action, Guard, Level, Observation, Policy, Reading, Rule},
+    history::{Detail, HistoryPage, Status, Summary},
     live::Message,
     plans::Plan,
     quota::Diagnostic,
@@ -144,7 +145,81 @@ pub fn live_ack(
         .into_iter()
         .find(|a| a.id == id)
         .ok_or("unknown")?;
-    r.received(&epoch, &attempt).map_err(code)
+    r.dispatch_user_confirmed(&epoch, &attempt, now())
+        .map_err(code)
+}
+#[tauri::command]
+pub fn live_cancel(
+    check: AppState<super::PanelCheck>,
+    service: AppState<Service>,
+    core: AppState<Core>,
+    epoch: Epoch,
+    id: String,
+    version: i64,
+) -> Res<()> {
+    if check.0 {
+        return Err("read_only");
+    }
+    let h = service.0.lock().map_err(|_| "unavailable")?;
+    let v = h.bound(&epoch)?;
+    if v.owner != bridge::host()? || h.pending.as_ref() == Some(&id) {
+        return Err("busy");
+    }
+    let mut r = core.0.lock().map_err(|_| "unavailable")?;
+    let task = r
+        .snapshot()
+        .map_err(code)?
+        .tasks
+        .into_iter()
+        .find(|t| t.id == id && t.version == version)
+        .ok_or("target")?;
+    r.cancel_dispatch(
+        &epoch,
+        &id,
+        version,
+        &bridge::history_target(v, &task.target),
+        now(),
+    )
+    .map_err(code)?;
+    power::signal().poke();
+    Ok(())
+}
+#[tauri::command]
+pub fn live_history(
+    service: AppState<Service>,
+    core: AppState<Core>,
+    epoch: Epoch,
+    filter: Option<Status>,
+    offset: u32,
+) -> Res<HistoryPage<Summary>> {
+    let h = service.0.lock().map_err(|_| "unavailable")?;
+    if h.bound(&epoch)?.owner != bridge::host()? {
+        return Err("changed");
+    }
+    core.0
+        .lock()
+        .map_err(|_| "unavailable")?
+        .dispatch_history(&epoch, filter, offset, now())
+        .map_err(code)
+}
+#[tauri::command]
+pub fn live_history_detail(
+    service: AppState<Service>,
+    core: AppState<Core>,
+    epoch: Epoch,
+    id: String,
+    version: Option<i64>,
+    offset: u32,
+) -> Res<Detail> {
+    let h = service.0.lock().map_err(|_| "unavailable")?;
+    if h.bound(&epoch)?.owner != bridge::host()? {
+        return Err("changed");
+    }
+    core.0
+        .lock()
+        .map_err(|_| "unavailable")?
+        .dispatch_detail(&epoch, &id, version, offset, now())
+        .map_err(code)
 }
 #[tauri::command]
 pub fn live_limits(
@@ -229,7 +304,13 @@ fn review(r: &mut Runtime, e: &Epoch, v: &Verified, n: i64) -> Res<(Reviewed, bo
     };
     Ok((r.review(e, &crate::Now(n), state).map_err(code)?, stop))
 }
-fn claim(app: &tauri::AppHandle, e: &Epoch, want: &Plan, v: &Verified) -> Res<(Attempt, String)> {
+fn claim(
+    app: &tauri::AppHandle,
+    e: &Epoch,
+    want: &Plan,
+    attempt: &Attempt,
+    v: &Verified,
+) -> Res<(Attempt, String)> {
     let svc = app.state::<Service>();
     let h = svc.0.lock().map_err(|_| "unavailable")?;
     if h.bound(e)?.owner != v.owner || h.pending.as_ref() != Some(&want.id) || !bridge::eligible(v)
@@ -238,7 +319,7 @@ fn claim(app: &tauri::AppHandle, e: &Epoch, want: &Plan, v: &Verified) -> Res<(A
     }
     let core = app.state::<Core>();
     let mut r = core.0.lock().map_err(|_| "unavailable")?;
-    reserve(&mut r, e, want, v, now())
+    reserve(&mut r, e, want, v, now(), Some(attempt))
 }
 fn reserve(
     r: &mut Runtime,
@@ -246,6 +327,7 @@ fn reserve(
     want: &Plan,
     v: &Verified,
     n: i64,
+    attempt: Option<&Attempt>,
 ) -> Res<(Attempt, String)> {
     if !bridge::eligible(v) {
         return Err("quota");
@@ -268,9 +350,24 @@ fn reserve(
         return Err("guard");
     }
     let body = r.body(e, &want.id).map_err(code)?;
-    let a = r
-        .reserve(e, &want.id, &want.target, want.version)
-        .map_err(code)?;
+    let a = if let Some(a) = attempt {
+        if a.task != want.id || a.version != want.version || a.target != want.target {
+            return Err("changed");
+        }
+        r.reserve_dispatch(e, a, n).map_err(code)?;
+        a.clone()
+    } else {
+        // Retain the legacy reservation path for isolated existing core tests.
+        #[cfg(test)]
+        {
+            r.reserve(e, &want.id, &want.target, want.version)
+                .map_err(code)?
+        }
+        #[cfg(not(test))]
+        {
+            return Err("unavailable");
+        }
+    };
     Ok((a, body))
 }
 fn publish(app: &tauri::AppHandle) {
@@ -340,6 +437,7 @@ fn step(app: &tauri::AppHandle) -> Res<()> {
                 .confirm_identity(&current.epoch, &owner.partition())
                 .map_err(code)?;
             r.finish_sync(&e).map_err(code)?;
+            r.recover_dispatch_history(&e, now()).map_err(code)?;
             e
         } else {
             current.epoch
@@ -349,7 +447,7 @@ fn step(app: &tauri::AppHandle) -> Res<()> {
         h.status = "ready";
         publish(app);
     }
-    let (e, plan) = {
+    let (e, plan, prepared) = {
         let mut h = service.0.lock().unwrap();
         let Some((e, v)) = &h.binding else {
             return Ok(());
@@ -392,21 +490,29 @@ fn step(app: &tauri::AppHandle) -> Res<()> {
             .lock()
             .unwrap()
             .update(next.is_some());
+        let info = dispatch
+            .as_ref()
+            .map(|p| bridge::history_target(v, &p.target))
+            .unwrap_or_default();
         h.reasons = reasons;
         if app.state::<super::PanelCheck>().0 {
             return Ok(());
         }
         let Some(p) = dispatch else { return Ok(()) };
+        let prepared = r
+            .begin_dispatch(&e, &p.id, p.version, &info, n)
+            .map_err(code)?;
         h.pending = Some(p.id.clone());
         h.status = "submitting";
         publish(app);
-        (e, p)
+        (e, p, prepared)
     };
     let a = app.clone();
     let token = e.clone();
     let id = plan.id.clone();
+    let claim_attempt = prepared.clone();
     let result = bridge::submit(owner.clone(), plan.target.clone(), move |v| {
-        claim(&a, &token, &plan, v)
+        claim(&a, &token, &plan, &claim_attempt, v)
     });
     if bridge::host()? != owner {
         return Err("changed");
@@ -418,9 +524,16 @@ fn step(app: &tauri::AppHandle) -> Res<()> {
     if current.epoch != e {
         return Err("changed");
     }
+    if let Err(why) = &result {
+        r.dispatch_error(&e, &prepared, why, now()).map_err(code)?;
+    }
     match result {
-        Ok(attempt) => {
-            r.received(&e, &attempt).map_err(code)?;
+        Ok((attempt, queue_id)) => {
+            if attempt != prepared {
+                return Err("changed");
+            }
+            r.dispatch_received(&e, &attempt, &queue_id, now())
+                .map_err(code)?;
             h.received = now();
             h.status = "ready";
             h.next_dispatch = now() + 1;
@@ -441,12 +554,27 @@ fn step(app: &tauri::AppHandle) -> Res<()> {
     Ok(())
 }
 pub fn start(app: tauri::AppHandle) {
-    std::thread::spawn(move || loop {
-        let ticket = power::signal().ticket();
-        if let Err(reason) = step(&app) {
-            clear(&app, reason)
+    std::thread::spawn(move || {
+        let mut last_prune = None;
+        loop {
+            let ticket = power::signal().ticket();
+            let n = now();
+            if last_prune.is_none_or(|last| n >= last + 86400) {
+                if app
+                    .state::<Core>()
+                    .0
+                    .lock()
+                    .ok()
+                    .is_some_and(|r| r.prune_dispatch_history(n).is_ok())
+                {
+                    last_prune = Some(n);
+                }
+            }
+            if let Err(reason) = step(&app) {
+                clear(&app, reason)
+            }
+            power::signal().wait(ticket)
         }
-        power::signal().wait(ticket)
     });
 }
 
@@ -488,10 +616,10 @@ mod tests {
             review(&mut r, &e, &v, n).unwrap().0[0].1,
             Decision::WaitQuota
         );
-        assert!(reserve(&mut r, &e, &p, &v, n).is_err());
+        assert!(reserve(&mut r, &e, &p, &v, n, None).is_err());
         v.quota.week = 70.;
         v.threads.clear();
-        assert!(reserve(&mut r, &e, &p, &v, n).is_err());
+        assert!(reserve(&mut r, &e, &p, &v, n, None).is_err());
         assert!(r.snapshot().unwrap().unresolved.is_empty());
     }
     #[test]
@@ -500,9 +628,9 @@ mod tests {
         let n = now();
         let p = plan(&mut r, &e, n);
         let v = bridge::synthetic();
-        assert!(reserve(&mut r, &e, &p, &v, n - 1).is_err());
+        assert!(reserve(&mut r, &e, &p, &v, n - 1, None).is_err());
         r.pause_plan(&e, "m", 1, true).unwrap();
-        assert!(reserve(&mut r, &e, &p, &v, n).is_err());
+        assert!(reserve(&mut r, &e, &p, &v, n, None).is_err());
         assert!(r.snapshot().unwrap().unresolved.is_empty());
     }
 
@@ -512,9 +640,18 @@ mod tests {
         let n = now();
         let p = plan(&mut r, &e, n);
         let v = bridge::synthetic();
-        let (a, text) = reserve(&mut r, &e, &p, &v, n).unwrap();
+        let prepared = r
+            .begin_dispatch(
+                &e,
+                &p.id,
+                p.version,
+                &bridge::history_target(&v, &p.target),
+                n,
+            )
+            .unwrap();
+        let (a, text) = reserve(&mut r, &e, &p, &v, n, Some(&prepared)).unwrap();
         let mut sent = 0;
-        bridge::queue(&mut |_,method,input|{
+        let queue_id=bridge::queue(&mut |_,method,input|{
  sent+=1;
  assert_eq!(method,"thread/queue/add");
  assert_eq!(input["threadId"],p.target);
@@ -523,9 +660,13 @@ mod tests {
  Ok(serde_json::json!({"queuedSubmission":{"id":"item","clientUserMessageId":input["clientUserMessageId"],"input":input["input"]}}))
  },&a,&text).unwrap();
         assert_eq!(sent, 1);
-        r.received(&e, &a).unwrap();
+        r.dispatch_received(&e, &a, &queue_id, n + 1).unwrap();
         assert!(r.snapshot().unwrap().tasks.is_empty());
         assert!(r.plans(&e).unwrap().is_empty());
+        let d = r.dispatch_detail(&e, &p.id, None, 0, n + 1).unwrap();
+        assert_eq!(d.record.status, Status::Received);
+        assert_eq!(d.message.body, "synthetic\nmessage");
+        assert_eq!(d.attempts.items[0].queue_id.as_deref(), Some("item"));
     }
     #[test]
     fn disconnect_after_submit_blocks_replay_after_restart() {
@@ -541,16 +682,29 @@ mod tests {
         let n = now();
         let p = plan(&mut r, &e, n);
         let v = bridge::synthetic();
-        let (a, text) = reserve(&mut r, &e, &p, &v, n).unwrap();
-        assert!(bridge::queue(&mut |_, _, _| Err("disconnected"), &a, &text).is_err());
+        let prepared = r
+            .begin_dispatch(
+                &e,
+                &p.id,
+                p.version,
+                &bridge::history_target(&v, &p.target),
+                n,
+            )
+            .unwrap();
+        let (a, text) = reserve(&mut r, &e, &p, &v, n, Some(&prepared)).unwrap();
+        assert!(bridge::queue(&mut |_, _, _| Err("read_timeout"), &a, &text).is_err());
+        r.dispatch_error(&e, &a, "read_timeout", n).unwrap();
         drop(r);
         let (mut r, e) = setup(Store::open_private(&path).unwrap());
         assert_eq!(
             review(&mut r, &e, &v, n + 1).unwrap().0[0].1,
             Decision::Reconcile
         );
-        assert!(reserve(&mut r, &e, &p, &v, n + 1).is_err());
+        assert!(reserve(&mut r, &e, &p, &v, n + 1, None).is_err());
         assert_eq!(r.snapshot().unwrap().unresolved, [a]);
+        let h = r.dispatch_detail(&e, &p.id, None, 0, n + 1).unwrap();
+        assert_eq!(h.record.status, Status::Unknown);
+        assert_eq!(h.attempts.items[0].reason.as_deref(), Some("read_timeout"));
         drop(r);
         std::fs::remove_file(path.join("tasks.sqlite3")).unwrap();
         std::fs::remove_dir(path).unwrap();

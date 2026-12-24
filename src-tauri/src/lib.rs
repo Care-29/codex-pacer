@@ -164,7 +164,13 @@ impl Runtime {
         self.store.edit(key, id, version, target, body)
     }
     pub fn remove(&self, token: &Epoch, id: &str, version: i64) -> Result<()> {
-        self.store.remove(self.authorize(token)?, id, version)
+        let key = self.authorize(token)?;
+        // Ordinary-mode cancellation must append history transactionally;
+        // no generic editor IPC can silently bypass that record.
+        if key.starts_with("desktop/") {
+            return Err(Error::NotReady);
+        }
+        self.store.remove(key, id, version)
     }
     pub fn body(&self, token: &Epoch, id: &str) -> Result<String> {
         self.store.body(self.authorize(token)?, id)

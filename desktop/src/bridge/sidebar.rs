@@ -109,6 +109,12 @@ fn read(c: &Connection, account: &str, threads: &mut [Thread]) -> Res<Vec<Projec
             .filter(|a| a.project_kind == "local" && !standalone.contains(&thread.id))
             .and_then(|a| visible.get(&a.project_id))
             .cloned();
+        thread.project_name = thread.project.as_ref().and_then(|id| {
+            projects
+                .iter()
+                .find(|p| &p.id == id)
+                .map(|p| p.name.clone())
+        });
     }
     Ok(projects)
 }
@@ -171,6 +177,8 @@ mod tests {
             id: id.to_owned(),
             cwd: "/unrelated".into(),
             project: None,
+            history_project_id: None,
+            project_name: None,
             title: "Example".into(),
             updated: 1,
         });

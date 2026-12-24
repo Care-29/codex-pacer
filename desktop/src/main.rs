@@ -347,27 +347,17 @@ fn main() {
                 || panel_check_mode
                 || (demo && (!persistent || smoke || bg_smoke))
             {
-                Store::memory()
+                Store::memory().map_err(|e| std::io::Error::other(code(e)))?
             } else {
                 let base = app.path().app_local_data_dir()?;
                 std::fs::create_dir_all(&base)?;
-                Store::open_private(&base.join(if persistent {
-                    "fixture-demo"
-                } else {
-                    "private"
-                }))
-            }
-            .map_err(|e| std::io::Error::other(code(e)))?;
-            if !demo && !usage_check && !panel_check_mode {
-                app.manage(saved_lock::acquire(
-                    &app.path().app_local_data_dir()?.join("private"),
-                )?);
-            }
-            if persistent && !smoke && !bg_smoke {
-                app.manage(saved_lock::acquire(
-                    &app.path().app_local_data_dir()?.join("fixture-demo"),
-                )?);
-            }
+                let dir = base.join(if persistent { "fixture-demo" } else { "private" });
+                // Do not migrate a database still held by an older running actor.
+                let lock = saved_lock::acquire(&dir)?;
+                let store = Store::open_private(&dir).map_err(|e| std::io::Error::other(code(e)))?;
+                app.manage(lock);
+                store
+            };
             let mut runtime = Runtime::new(store);
             if demo {
                 let probe = runtime.observe_desktop(true);
@@ -437,6 +427,9 @@ fn main() {
             live::live_refresh,
             live::live_view,
             live::live_ack,
+            live::live_cancel,
+            live::live_history,
+            live::live_history_detail,
             live::live_limits,
             usage::read_cli_usage,
             usage::usage_test,
