@@ -19,3 +19,5 @@ clang -fobjc-arc -fblocks -Wall -Werror -framework AppKit -framework QuartzCore 
 "$tmp/check"
 clang -fobjc-arc -fblocks -Wall -Werror -framework AppKit -framework QuartzCore tests/macos/capsule_idle.m -o "$tmp/check"
 "$tmp/check"
+clang -fobjc-arc -fblocks -Wall -Werror -framework AppKit -framework QuartzCore tests/macos/capsule_morph.m -o "$tmp/check"
+"$tmp/check"

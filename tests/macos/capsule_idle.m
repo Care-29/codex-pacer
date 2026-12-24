@@ -9,15 +9,16 @@ static void assertFrame(NSRect frame){
     assert(NSEqualRects(panel.frame,frame));
 }
 static void testMini(void){
-    assert(idleMinimized && miniView && !miniView.hidden && cardView.hidden && knob.hidden && summary.hidden && plus.hidden && detail.hidden && foldButton.hidden && mascotView.hidden);
+    assert(idleMinimized && miniView && !miniView.hidden && !cardView.hidden && knob.hidden && summary.hidden && plus.hidden && detail.hidden && foldButton.hidden && mascotView.hidden);
     assert(!expanded && NSWidth(panel.frame)==idleDiameter && NSHeight(panel.frame)==idleDiameter);
     assert(NSEqualSizes(miniView.frame.size,NSMakeSize(idleDiameter,idleDiameter)));
     assert(NSEqualPoints(NSPointFromString(capsulePreferences()[@"topLeft"]),NSMakePoint(NSMinX(restingFrame),NSMaxY(restingFrame))));
     assert([miniView isAccessibilityElement]);
 }
 static NSData *renderRing(void){
-    NSBitmapImageRep *image=[miniView bitmapImageRepForCachingDisplayInRect:miniView.bounds];
-    [miniView cacheDisplayInRect:miniView.bounds toBitmapImageRep:image];
+    NSView *surface=panel.contentView;
+    NSBitmapImageRep *image=[surface bitmapImageRepForCachingDisplayInRect:surface.bounds];
+    [surface cacheDisplayInRect:surface.bounds toBitmapImageRep:image];
     return [image representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
 }
 static void blockedTick(void){idleTick(NO,NO,NO);assert(!idleMinimized);}

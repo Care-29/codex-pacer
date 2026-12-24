@@ -62,6 +62,12 @@ static void click(NSButton *button) {
     [NSApp postEvent:mouse(NSEventTypeLeftMouseUp,point) atStart:YES];
     [panel sendEvent:down];
 }
+static void waitIdleMorph(void) {
+    NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:1.5];
+    while(idleMorphing && deadline.timeIntervalSinceNow>0)
+        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.015]];
+    assert(!idleMorphing && !idleMorphTimer);
+}
 static void checkDock(NSWindow *host) {
     assert(panel.visible);
     NSRect want = docked(host.frame, panel.frame.size, anchor);
@@ -429,9 +435,12 @@ int main(void) {
         [NSNotificationCenter.defaultCenter postNotificationName:NSMenuDidEndTrackingNotification object:capsuleMenu];
         assert(idleEligible());
         idleTick(YES,NO,NO);
+        assert(idleMorphing&&NSEqualRects(panel.frame,fullFrame));
+        waitIdleMorph();
         assert(idleMinimized&&panel.windowNumber==number&&NSWidth(panel.frame)==idleDiameter&&miniView.visibleRect.size.width==idleDiameter);
         assert(!miniView.hidden&&summary.hidden);
         idleTick(YES,YES,NO);
+        waitIdleMorph();
         assert(!idleMinimized&&NSEqualRects(fullFrame,panel.frame)&&panel.windowNumber==number&&!summary.hidden&&miniView.hidden&&idleFrames>1);
         [NSNotificationCenter.defaultCenter removeObserver:idleMonitor];
         // Restore the mini bar and drag it; moving alone cannot change the
@@ -439,11 +448,11 @@ int main(void) {
         NSRect afterHover=NSOffsetRect(panel.frame,40,-35);
         drag(knob,afterHover.origin);
         assert(!(PacerCapsulePrefs()&64)&&NSEqualRects(panel.frame,afterHover));
-        idleTick(YES,NO,NO); assert(idleMinimized && !(PacerCapsulePrefs()&64));
-        idleTick(YES,YES,NO); assert(!idleMinimized && NSEqualRects(panel.frame,afterHover));
+        idleTick(YES,NO,NO); waitIdleMorph(); assert(idleMinimized && !(PacerCapsulePrefs()&64));
+        idleTick(YES,YES,NO); waitIdleMorph(); assert(!idleMinimized && NSEqualRects(panel.frame,afterHover));
         PacerCapsuleSet(PacerCapsulePrefs() | 64);
-        idleTick(YES,NO,NO); assert(idleMinimized && (PacerCapsulePrefs()&64));
-        idleTick(YES,YES,NO);assert(!idleMinimized);
+        idleTick(YES,NO,NO); waitIdleMorph(); assert(idleMinimized && (PacerCapsulePrefs()&64));
+        idleTick(YES,YES,NO);waitIdleMorph();assert(!idleMinimized);
         drag(knob,NSOffsetRect(afterHover,20,-15).origin);
         assert((PacerCapsulePrefs()&64)&&NSEqualRects(panel.frame,NSOffsetRect(afterHover,20,-15)));
         PacerCapsuleSet(PacerCapsulePrefs() & ~(128|64));

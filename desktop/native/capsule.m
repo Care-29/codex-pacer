@@ -20,6 +20,13 @@ static NSView *knob, *resizeGrip, *cardView, *mascotView, *editorClip, *miniView
 // It never stores a second independent screen position.
 static BOOL idleMiniEnabled, idleMinimized, idleMiniUp, idleMorphing, idleAnimate;
 static const CGFloat idleDiameter = 54;
+static const CFTimeInterval idleMorphSeconds = .22;
+static CGFloat idleBlend, idleFromBlend, idleToBlend; // 0 = bar, 1 = ring
+static NSRect idleFromFrame, idleToFrame;
+static CFTimeInterval idleMorphStart, idleMorphDuration;
+static NSTimer *idleMorphTimer;
+static void stopIdleMorph(void);
+static void animateIdleTo(NSRect target);
 static NSRect idleHoverGrace;
 static NSTimer *idleTimer;
 static BOOL idleCheckQueued;
@@ -272,6 +279,12 @@ static NSRect barAtDrop(NSRect window) {
     return NSMakeRect(NSMinX(window), y, size.width, size.height);
 }
 static void syncExpandedLayout(BOOL resizeEditor);
+static NSRect visibleScreenForBar(NSRect bar) {
+    NSRect visible=(panel.screen ?: NSScreen.mainScreen).visibleFrame;
+    for(NSScreen *candidate in NSScreen.screens)
+        if(NSPointInRect(NSMakePoint(NSMidX(bar),NSMidY(bar)),candidate.frame)) return candidate.visibleFrame;
+    return visible;
+}
 static NSRect miniFrameForBar(NSRect bar, NSRect screen) {
     NSRect circle = NSMakeRect(NSMinX(bar), idleMiniUp ? NSMinY(bar) : NSMaxY(bar)-idleDiameter,
                                idleDiameter, idleDiameter);
@@ -423,8 +436,10 @@ static void renderCurrent(void) {
     BOOL show = (barVisible || standalonePanel) && sessionActive && screensAwake;
     // Loss of visibility, account, or the option resets the idle presentation.
     // Restore the actual full frame before normal visibility/layout handling.
-    if (idleMinimized && (!idleMiniEnabled || !show || expanded || !data.ready || hidden || panel.miniaturized || NSApp.hidden)) {
+    if ((idleMinimized || idleMorphing) && ((!idleMiniEnabled && idleMinimized) || !show || expanded || !data.ready || hidden || panel.miniaturized || NSApp.hidden)) {
+        stopIdleMorph();
         idleMinimized = NO;
+        idleBlend = 0;
         idleHoverGrace = NSZeroRect;
         miniView.hidden = YES;
         panel.minSize = NSMakeSize(1,1);
@@ -541,11 +556,7 @@ static void renderCurrent(void) {
         }
         base = docked(host, collapsedSize(), anchor);
     }
-    NSRect screen = (panel.screen ?: NSScreen.mainScreen).visibleFrame;
-    for (NSScreen *candidate in NSScreen.screens) {
-        if (NSPointInRect(NSMakePoint(NSMidX(base),NSMidY(base)),candidate.frame))
-            screen = candidate.visibleFrame;
-    }
+    NSRect screen = visibleScreenForBar(base);
     BOOL upNow = expanded ? expandedUp : shouldExpandUp(base, host, screen);
     if (expanded) expandedUp = upNow;
 
@@ -577,8 +588,8 @@ static void renderCurrent(void) {
     // Clamp the intended frame before applying it, so enlarging a bar near
     // the screen edge never briefly moves it outside the visible work area.
     frame = constrainFrame(frame, screen);
+    if (idleMinimized || idleMorphing) restingFrame = frame;
     if (idleMinimized) {
-        restingFrame = frame;
         frame = miniFrameForBar(frame, screen);
         width = NSWidth(frame);
         height = NSHeight(frame);
@@ -591,17 +602,30 @@ static void renderCurrent(void) {
         cardView.layer.backgroundColor = themeBg().CGColor;
         cardView.layer.borderColor = themeBorder().CGColor;
         cardView.layer.borderWidth = bw;
-        cardView.layer.cornerRadius = radius;
+        if (!idleMorphing) cardView.layer.cornerRadius = radius;
     }
     applyWebViewTheme(editor, themeBg());
-    if (!dragging && !liveResizing && !dragSettling && !NSEqualRects(panel.frame,frame) &&
+    if (idleMorphing && !expanded) {
+        if (idleAnimate && show && panel.visible && !testing && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+            // Keep the canonical bar and retarget the animation without jumping
+            // to its endpoint during host, gauge or preference refreshes.
+            animateIdleTo(frame);
+        } else {
+            stopIdleMorph();
+            idleBlend=idleMinimized?1:0;
+            panel.minSize=NSMakeSize(1,1);panel.maxSize=NSMakeSize(10000,10000);
+            applyingFrame=YES;
+            [panel setFrame:frame display:NO];
+            applyingFrame=NO;
+        }
+    } else if (!dragging && !liveResizing && !dragSettling && !NSEqualRects(panel.frame,frame) &&
         !(isFadingIn && almostSameRect(frame, fadeTargetFrame, 1.0))) {
         if (isFadingIn) {
             visibilitySeq++;
             isFadingIn = NO;
         }
         BOOL transition = (NSHeight(panel.frame) > barHeight + 20) != expanded;
-        BOOL animate = (transition || (idleMorphing && idleAnimate)) && show && panel.visible && !testing &&
+        BOOL animate = transition && show && panel.visible && !testing &&
             !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
         CGFloat targetOffset = MAX(0, height - barHeight);
         if (expanded && transition) {
@@ -634,21 +658,23 @@ static void renderCurrent(void) {
         transitioning = NO;
         applyingFrame = NO;
     }
-    if (expanded) {
+    if (idleMorphing) {
+        panel.minSize=NSMakeSize(1,1);panel.maxSize=NSMakeSize(10000,10000);
+    } else if (expanded) {
         panel.minSize = NSMakeSize(360, barHeight + 340);
         panel.maxSize = NSMakeSize(MIN(960, NSWidth(screen)), NSHeight(screen));
     } else {
         panel.minSize = NSMakeSize(width, height);
         panel.maxSize = NSMakeSize(width, height);
     }
-    if (!expanded && !dragging) constrain();
+    if (!expanded && !dragging && !idleMorphing) constrain();
     // The host can move while the editor is expanded. Keep the fallback bar
     // in sync with the actual displayed frame, not its pre-expansion position.
     if (expanded && anchor.edge && !NSIsEmptyRect(host) && !dragging && !liveResizing && !dragSettling)
         restingFrame = barAtDrop(panel.frame);
     syncExpandedLayout(expanded);
     if (mascotView) {
-        mascotView.hidden = idleMinimized || !data.ready;
+        mascotView.hidden = (idleMinimized && !idleMorphing) || !data.ready;
         [mascotView setNeedsDisplay:YES];
     }
     if (resizeGrip) {
@@ -665,28 +691,90 @@ static void renderCurrent(void) {
     if (show) syncPanelOrder();
     if (rebased) save();
 }
-// Called only on the main queue. Capture the full bar before shrinking;
-// expanding the ring uses that bar, including a host follow while minimized.
-static void setIdleMinimized(BOOL mini, BOOL animate) {
-    if (!panel || idleMinimized == mini) return;
-    idleHoverGrace = mini ? NSZeroRect : panel.frame;
-    if (mini) {
-        restingFrame = panel.frame;
-        idleMiniUp = anchor.edge == 3 || (!anchor.edge && shouldExpandUp(restingFrame, usableHost(targetFrame), panel.screen.visibleFrame));
+// The same native window and a single continuous surface are animated from
+// their current visible geometry. No completion block can outlive a reversal.
+static CGFloat softStep(CGFloat p) { p=unit(p); return p*p*(3-2*p); }
+static void stopIdleMorph(void) {
+    [idleMorphTimer invalidate]; idleMorphTimer=nil;
+    idleMorphing=NO; idleAnimate=NO;
+}
+static NSRect mixRect(NSRect a, NSRect b, CGFloat t) {
+    return NSMakeRect(NSMinX(a)+(NSMinX(b)-NSMinX(a))*t, NSMinY(a)+(NSMinY(b)-NSMinY(a))*t,
+        NSWidth(a)+(NSWidth(b)-NSWidth(a))*t, NSHeight(a)+(NSHeight(b)-NSHeight(a))*t);
+}
+static void advanceIdleMorph(CFTimeInterval now) {
+    if (!idleMorphing || !idleMorphTimer) return;
+    CGFloat fraction=unit((now-idleMorphStart)/idleMorphDuration);
+    CGFloat eased=softStep(fraction);
+    NSRect frame=fraction>=1 ? idleToFrame : mixRect(idleFromFrame,idleToFrame,eased);
+    idleBlend=fraction>=1 ? idleToBlend : idleFromBlend+(idleToBlend-idleFromBlend)*eased;
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    applyingFrame=YES;
+    [panel setFrame:frame display:NO];
+    applyingFrame=NO;
+    if (fraction>=1) {
+        stopIdleMorph();
+        panel.minSize=frame.size;panel.maxSize=frame.size;
     }
+    syncExpandedLayout(YES);
+    [panel.contentView displayIfNeeded];
+    [CATransaction commit];
+    if (fraction>=1) {
+        [panel invalidateShadow];
+        scheduleIdleCheck();
+    }
+}
+static void animateIdleTo(NSRect target) {
+    CGFloat destination=idleMinimized?1:0;
+    CFTimeInterval now=CACurrentMediaTime();
+    if (idleMorphTimer && idleToBlend==destination) {
+        if (NSEqualRects(target,idleToFrame)) return;
+        if (NSEqualSizes(target.size,idleToFrame.size)) {
+            // The host translated during the morph: translate both endpoints
+            // by its delta without restarting the size/content transition.
+            CGFloat dx=NSMinX(target)-NSMinX(idleToFrame),dy=NSMinY(target)-NSMinY(idleToFrame);
+            idleFromFrame=NSOffsetRect(idleFromFrame,dx,dy);idleToFrame=target;
+            advanceIdleMorph(now);return;
+        }
+    }
+    [idleMorphTimer invalidate];idleMorphTimer=nil;
+    idleFromFrame=panel.frame; idleToFrame=target;
+    idleFromBlend=idleBlend; idleToBlend=destination;
+    idleMorphStart=now;
+    CGFloat travel=MAX(fabs(idleToBlend-idleFromBlend),MIN(1.0,fabs(NSWidth(target)-NSWidth(panel.frame))/300.0));
+    if(travel<.0001&&NSEqualRects(target,panel.frame)){
+        idleBlend=destination;stopIdleMorph();syncExpandedLayout(YES);return;
+    }
+    idleMorphDuration=MAX(.075,idleMorphSeconds*travel);
+    panel.minSize=NSMakeSize(1,1);panel.maxSize=NSMakeSize(10000,10000);
+    idleMorphTimer=[NSTimer timerWithTimeInterval:1.0/60 repeats:YES block:^(NSTimer *t){
+        if(t==idleMorphTimer)advanceIdleMorph(CACurrentMediaTime());
+    }];
+    [NSRunLoop.mainRunLoop addTimer:idleMorphTimer forMode:NSRunLoopCommonModes];
+    // Keep the first interpolated frame identical to the already visible
+    // frame; the timer performs the remaining eased frames.
+    advanceIdleMorph(now);
+}
+static void setIdleMinimized(BOOL mini, BOOL animate) {
+    if (!panel || (idleMinimized == mini && (!idleMorphing || animate))) return;
+    if (mini && !idleMorphing) {
+        restingFrame = panel.frame;
+        idleMiniUp = anchor.edge == 3 || (!anchor.edge && shouldExpandUp(restingFrame, usableHost(targetFrame), visibleScreenForBar(restingFrame)));
+    }
+    // Retain only the actual ring region as hover hysteresis. The ring is
+    // taller than a standard bar, so its former lower arc may not be in the bar.
+    idleHoverGrace = mini ? NSZeroRect : miniFrameForBar(restingFrame,visibleScreenForBar(restingFrame));
     idleMinimized = mini;
     idleMorphing = YES;
     idleAnimate = animate;
     renderCurrent();
-    idleMorphing = NO;
-    idleAnimate = NO;
-    [panel invalidateShadow];
+    if (!idleMorphing) [panel invalidateShadow];
 }
 static BOOL idleEligible(void) {
     return idleMiniEnabled && panel && panel.visible && !panel.miniaturized && !NSApp.hidden &&
         data.ready && !hidden && (top || fixtureMode || !NSIsEmptyRect(targetFrame)) &&
         sessionActive && screensAwake && !expanded && !presenting && !dragging && !liveResizing &&
-        !dragSettling && !transitioning && !idleMorphing && !idleMenuDepth && !isFadingIn && !isFadingOut;
+        !dragSettling && !transitioning && !idleMenuDepth && !isFadingIn && !isFadingOut;
 }
 // Presentation changes immediately on a verified pointer transition. The
 // arguments are injectable so the native fixture needs no actual mouse.
@@ -871,7 +959,7 @@ static PacerAnchor anchorFromPreferences(NSDictionary *p) {
         isfinite(dx) ? dx : 0};
 }
 static NSDictionary *capsulePreferences(void) {
-    NSRect bar = (expanded || idleMinimized) ? restingFrame : panel.frame;
+    NSRect bar = (expanded || idleMinimized || idleMorphing) ? restingFrame : panel.frame;
     return @{@"idleMini":@(idleMiniEnabled),@"pendingDockRebase":@(pendingDockRebase),@"mode":@(mode),@"used":@(used),@"top":@(top),@"hidden":@(hidden),@"edge":@(anchor.edge),@"ratio":@(anchor.ratio),@"offsetY":@(anchor.offsetY),@"offsetX":@(anchor.offsetX),@"topLeft":NSStringFromPoint(NSMakePoint(NSMinX(bar), NSMaxY(bar))),@"customWidth":@(customWidth),@"customHeight":@(customEditorHeight),@"theme":@(themeId),@"lang":@(langId)};
 }
 static void save(void) {
@@ -894,14 +982,14 @@ static void renderPreferences(NSRect before, BOOL preservePosition) {
     if (preservePosition && !dragging && !liveResizing) {
         NSSize size = collapsedSize();
         NSRect bar = expanded ? barAtDrop(before) : NSMakeRect(NSMinX(before),
-            (anchor.edge == 3 || (idleMinimized && idleMiniUp)) ? NSMinY(before) : NSMaxY(before) - size.height, size.width, size.height);
-        if (expanded || idleMinimized) restingFrame = bar;
+            (anchor.edge == 3 || ((idleMinimized || idleMorphing) && idleMiniUp)) ? NSMinY(before) : NSMaxY(before) - size.height, size.width, size.height);
+        if (expanded || idleMinimized || idleMorphing) restingFrame = bar;
         rebaseFollowAnchor(bar);
     }
     renderCurrent();
     if (preservePosition && !dragging && !liveResizing) {
-        NSRect bar = expanded ? barAtDrop(panel.frame) : idleMinimized ? restingFrame : panel.frame;
-        if (expanded || idleMinimized) restingFrame = bar;
+        NSRect bar = expanded ? barAtDrop(panel.frame) : (idleMinimized || idleMorphing) ? restingFrame : panel.frame;
+        if (expanded || idleMinimized || idleMorphing) restingFrame = bar;
         rebaseFollowAnchor(bar);
     }
     save();
@@ -1116,6 +1204,8 @@ static void ensureDragSnapTimer(void) {
     [NSRunLoop.mainRunLoop addTimer:dragSnapTimer forMode:NSRunLoopCommonModes];
 }
 static void beginDrag(NSEvent *event) {
+    NSPoint down=[panel convertPointToScreen:event.locationInWindow];
+    if(idleMinimized||idleMorphing)setIdleMinimized(NO,NO);
     idleHoverGrace=NSZeroRect;
     stopDragSnapTimer();
     dragging = YES;
@@ -1123,7 +1213,7 @@ static void beginDrag(NSEvent *event) {
     dragSnapDuration = innerSnapDuration;
     NSRect startBar = expanded ? barAtDrop(panel.frame) : panel.frame;
     dragSnapEdge = anchor.edge && data.ready ? innerEdgeSnap(usableHost(targetFrame), startBar, NULL, 0) : 0;
-    startMouse = [panel convertPointToScreen:event.locationInWindow];
+    startMouse = down;
     startOrigin = panel.frame.origin;
 }
 static void applyDrag(NSEvent *event, BOOL allowSnapAnim) {
@@ -1289,21 +1379,20 @@ static void drawMiniRing(NSPoint center, CGFloat radius, CGFloat line, double qu
 }
 - (void)drawRect:(NSRect)dirty {
     (void)dirty;
-    NSRect bounds=NSInsetRect(self.bounds,.5,.5);
-    NSBezierPath *circle=[NSBezierPath bezierPathWithOvalInRect:bounds];
-    [themeBg() setFill];[circle fill];
-    circle.lineWidth=themeId==3 ? 1.5 : 1.0;[themeBorder() setStroke];[circle stroke];
+    // One card surface supplies background, border and shadows in BOTH
+    // states. Draw only the ring content, scaled by the current shell height.
+    CGFloat scale=MIN(NSWidth(self.bounds),NSHeight(self.bounds))/idleDiameter;
     NSPoint c=NSMakePoint(NSMidX(self.bounds),NSMidY(self.bounds));
-    drawMiniRing(c,22.0,3.1,data.five,YES);
-    drawMiniRing(c,16.8,2.6,data.week,NO);
+    drawMiniRing(c,22.0*scale,3.1*scale,data.five,YES);
+    drawMiniRing(c,16.8*scale,2.6*scale,data.week,NO);
     NSString *count=miniCount();
-    CGFloat pt=14.0;
+    CGFloat pt=14.0*scale;
     NSDictionary *attrs; NSSize text;
     do {
         attrs=@{NSFontAttributeName:[NSFont monospacedDigitSystemFontOfSize:pt weight:NSFontWeightSemibold],NSForegroundColorAttributeName:themeInk()};
         text=[count sizeWithAttributes:attrs];
         pt-=.5;
-    } while(text.width>26 && pt>=4);
+    } while(text.width>26*scale && pt>=4);
     [count drawAtPoint:NSMakePoint(c.x-text.width/2,c.y-text.height/2) withAttributes:attrs];
 }
 @end
@@ -1524,23 +1613,20 @@ static NSPoint resizeMouse;
 static NSRect resizeStartFrame;
 static void syncExpandedLayout(BOOL resizeEditor) {
     if (!panel) return;
-    BOOL openingRing = idleMorphing && !idleMinimized && NSWidth(panel.frame) < NSWidth(restingFrame)-1;
-    if (idleMinimized || openingRing) {
+    CGFloat actualW=NSWidth(panel.frame),actualH=NSHeight(panel.frame);
+    BOOL morph=idleMorphing && !expanded;
+    panel.contentView.layer.masksToBounds=morph;
+    if (idleMinimized && !morph) {
         for(NSView *control in @[editorClip,knob,mascotView,summary,plus,foldButton,detail,resizeGrip]) control.hidden=YES;
-        // Keep a themed shell through the native resize animation, rather
-        // than leaving a large invisible window or drawing squeezed text.
-        BOOL morphShell = idleMorphing && NSWidth(panel.frame) > idleDiameter+1;
-        cardView.hidden=!morphShell;
-        if(morphShell){
-            cardView.frame=panel.contentView.bounds;
-            cardView.layer.cornerRadius=MIN(NSWidth(panel.frame),NSHeight(panel.frame))/2;
-        }
-        miniView.frame=NSMakeRect(0,idleMiniUp?0:MAX(0,NSHeight(panel.frame)-idleDiameter),idleDiameter,idleDiameter);
-        miniView.hidden=NO;
+        cardView.hidden=NO; cardView.frame=panel.contentView.bounds;
+        cardView.layer.cornerRadius=MIN(actualW,actualH)/2;
+        actionDivider.hidden=YES;
+        miniView.frame=NSMakeRect(0,0,idleDiameter,idleDiameter);
+        miniView.alphaValue=1;miniView.hidden=NO;
         [miniView setNeedsDisplay:YES];
         return;
     }
-    miniView.hidden=YES;
+    miniView.hidden=!morph;
     cardView.hidden=NO;
     knob.hidden=NO;
     foldButton.hidden=NO;
@@ -1551,25 +1637,29 @@ static void syncExpandedLayout(BOOL resizeEditor) {
     CGFloat topPad = themeTopPad();
     CGFloat barBodyH = detailed ? 64.0 : 40.0;
     CGFloat barH = barBodyH + topPad;
-    CGFloat w = NSWidth(panel.frame), h = NSHeight(panel.frame);
-    CGFloat cardH = MAX(0, h - topPad);
+    // Lay out the bar at its true full width, then clip/fade it. Never
+    // squeeze quota labels while the native surface is shrinking.
+    CGFloat w = morph ? NSWidth(restingFrame) : actualW, h = morph ? NSHeight(restingFrame) : actualH;
+    CGFloat yShift = morph && !idleMiniUp ? actualH-h : 0;
+    CGFloat cardH = MAX(0, actualH - topPad*(morph?1-idleBlend:1));
     CGFloat bw = themeId == 3 ? 1.5 : 1.0;
     CGFloat radius = expanded
         ? (themeId == 0 || themeId == 4 ? 10.0 : themeId == 3 ? 8.0 : 12.0)
         : (detailed ? (themeId == 3 ? 8.0 : 12.0) : (themeId == 0 || themeId == 4 ? 8.0 : themeId == 3 ? 6.0 : 20.0));
     if (cardView) {
-        cardView.frame = NSMakeRect(0, 0, w, cardH);
-        cardView.layer.cornerRadius = radius;
+        cardView.frame = NSMakeRect(0, 0, actualW, cardH);
+        CGFloat circularRadius=MIN(actualW,cardH)/2;
+        cardView.layer.cornerRadius = morph ? MIN(radius,circularRadius)*(1-idleBlend)+circularRadius*idleBlend : radius;
     }
 
     CGFloat offset = MAX(0, h - barH);
-    CGFloat barBaseY = ((expanded || transitioning) && expandedUp) ? 0.0 : offset;
+    CGFloat barBaseY = (((expanded || transitioning) && expandedUp) ? 0.0 : offset) + yShift;
     CGFloat barTopY = barBaseY + barBodyH;
     knob.frame = NSMakeRect(0, barBaseY, 18, barBodyH);
     CGFloat mascotW = themeId == 4 ? 38.0 : themeId == 2 ? 42.0 : 24.0;
     if (mascotView) {
         mascotView.frame = (themeId == 2 && !expanded)
-            ? NSMakeRect(16, h - 25.0, 44.0, 25.0)
+            ? NSMakeRect(16, h - 25.0 + yShift, 44.0, 25.0)
             : NSMakeRect(18, barTopY - 32.0, mascotW, 24.0);
     }
     CGFloat sumX = (themeId == 2) ? 62.0 : (18.0 + mascotW + 2.0);
@@ -1588,6 +1678,24 @@ static void syncExpandedLayout(BOOL resizeEditor) {
         CGFloat divX = plus.hidden ? (w - 35.0) : (w - 71.0);
         actionDivider.frame = CGRectMake(divX, barTopY - 30.0, 1.0, 20.0);
     }
+    // Overlapping, restrained content dissolves. The long bar fades before
+    // it would clip, while the ring gradually appears within the same surface.
+    CGFloat barAlpha=morph ? 1-softStep(idleBlend/.58) : 1;
+    CGFloat leadingAlpha=morph ? 1-softStep(idleBlend/.30) : 1;
+    CGFloat ringAlpha=morph ? softStep((idleBlend-.18)/.55) : 0;
+    // The mascot and grip share the ring's location: dissolve those first so
+    // the centered queue number never overlays a half-visible mascot.
+    knob.alphaValue=mascotView.alphaValue=leadingAlpha;
+    for(NSView *control in @[summary,foldButton,detail])control.alphaValue=barAlpha;
+    plus.alphaValue=barAlpha*(plus.enabled?1:.34);
+    actionDivider.opacity=barAlpha;
+    mascotView.hidden=!data.ready;
+    if(morph){
+        CGFloat d=MIN(idleDiameter,MIN(actualW,actualH));
+        miniView.frame=NSMakeRect(0,idleMiniUp?0:actualH-d,d,d);
+        miniView.alphaValue=ringAlpha;miniView.hidden=ringAlpha<=0;
+        [miniView setNeedsDisplay:YES];
+    }else{miniView.alphaValue=0;miniView.hidden=YES;}
     if (editorClip && (expanded || transitioning)) {
         // Losing the gauge can leave the old 64pt bar or full frame in place.
         // Visibility follows expansion even when the frame needs no animation.
@@ -1861,7 +1969,6 @@ void PacerStartCapsule(void *window,int fixture,int persist,int test,void (*acti
             long long now = (long long)NSDate.date.timeIntervalSince1970;
             if (now != detailUpdatedAt) updateResetDetail(now);
         }
-        if(idleMorphing)return;
         if(!data.ready||hidden||dragging||liveResizing||!sessionActive||!screensAwake){t.fireDate=[NSDate dateWithTimeIntervalSinceNow:1];return;}
         NSRunningApplication *front = NSWorkspace.sharedWorkspace.frontmostApplication;
         if (front) dockForeground = isDockApp(front.bundleIdentifier);
@@ -1876,7 +1983,7 @@ void PacerStartCapsule(void *window,int fixture,int persist,int test,void (*acti
  dockForeground = !fixtureMode && !testing && (NSApp.active || isDockApp(NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier));
  observeWorkspace(NSWorkspace.sharedWorkspace.notificationCenter);
  // A native context menu is an active interaction even after mouse-up.
- [NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidBeginTrackingNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){(void)n;idleMenuDepth++;}];
+ [NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidBeginTrackingNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){(void)n;idleMenuDepth++;if(idleMorphing&&idleMinimized)setIdleMinimized(NO,YES);}];
  [NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidEndTrackingNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){(void)n;if(idleMenuDepth)idleMenuDepth--;scheduleIdleCheck();}];
  [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidBecomeActiveNotification object:NSApp queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
      (void)n;
@@ -1895,7 +2002,7 @@ void PacerStartCapsule(void *window,int fixture,int persist,int test,void (*acti
      render();
  }];
  [NSNotificationCenter.defaultCenter addObserverForName:NSWindowWillStartLiveResizeNotification object:panel queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){(void)n;if(expanded)liveResizing=YES;}];
- [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidResizeNotification object:panel queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){(void)n;if(transitioning||idleMorphing){syncExpandedLayout(NO);}else if(expanded && !applyingFrame){if(liveResizing){customWidth=round(NSWidth(panel.frame));customEditorHeight=round(NSHeight(panel.frame)-currentBarHeight());}syncExpandedLayout(YES);}}];
+ [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidResizeNotification object:panel queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){(void)n;if(transitioning||(idleMorphing&&!applyingFrame)){syncExpandedLayout(NO);}else if(expanded && !applyingFrame){if(liveResizing){customWidth=round(NSWidth(panel.frame));customEditorHeight=round(NSHeight(panel.frame)-currentBarHeight());}syncExpandedLayout(YES);}}];
  [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidEndLiveResizeNotification object:panel queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){(void)n;if(liveResizing){liveResizing=NO;if(expanded){customWidth=round(NSWidth(panel.frame));customEditorHeight=round(NSHeight(panel.frame)-currentBarHeight());save();}}}];
  render();
  configureIdleTimer();
@@ -1915,7 +2022,7 @@ void PacerCapsuleSet(int v) {
     BOOL nextIdle = (v & 128) != 0;
     if (!nextIdle && idleMinimized) setIdleMinimized(NO, YES);
     if (idleMiniEnabled != nextIdle) {idleMiniEnabled=nextIdle;idleHoverGrace=NSZeroRect;configureIdleTimer();}
-    NSRect before = idleMinimized ? restingFrame : panel.frame;
+    NSRect before = (idleMinimized || idleMorphing) ? restingFrame : panel.frame;
     BOOL detach = (v & 64) != 0, reattach = !detach && !anchor.edge;
     BOOL preserve = (detach && anchor.edge) || reattach || (mode != (v & 3)) || dragSettling;
     if (preserve) stopDragSnapTimer();
@@ -1927,7 +2034,7 @@ void PacerCapsuleSet(int v) {
         // determines its own attachment; an absent host is rebased later.
         NSRect host = data.ready ? usableHost(targetFrame) : NSZeroRect;
         NSRect screen = (panel.screen ?: NSScreen.mainScreen).visibleFrame;
-        BOOL up = expanded ? expandedUp : idleMinimized ? idleMiniUp : shouldExpandUp(before, host, screen);
+        BOOL up = expanded ? expandedUp : (idleMinimized||idleMorphing) ? idleMiniUp : shouldExpandUp(before, host, screen);
         anchor=(PacerAnchor){up?3:1,.5,0,0};
         pendingDockRebase=YES;
     }
@@ -1936,7 +2043,7 @@ void PacerCapsuleSet(int v) {
 }
 int PacerCapsuleTheme(void){if(!NSThread.isMainThread){__block int n;dispatch_sync(dispatch_get_main_queue(),^{n=PacerCapsuleTheme();});return n;}return themeId;}
 void PacerCapsuleSetTheme(int t){if(!NSThread.isMainThread){dispatch_sync(dispatch_get_main_queue(),^{PacerCapsuleSetTheme(t);});return;}
-    NSRect before = idleMinimized ? restingFrame : panel.frame;
+    NSRect before = (idleMinimized || idleMorphing) ? restingFrame : panel.frame;
     int next = MAX(0,MIN(5,t));
     BOOL preserve = themeId != next || dragSettling;
     if (preserve) stopDragSnapTimer();
@@ -1963,7 +2070,8 @@ int PacerCheckClickAdd(void) {
 void PacerPresentMain(void) {
     NSCAssert(NSThread.isMainThread, @"main thread");
     if (!editor) return;
-    if(idleMinimized)setIdleMinimized(NO, NO);
+    if(idleMinimized||idleMorphing)setIdleMinimized(NO, NO);
+    idleHoverGrace=NSZeroRect;
     stopDragSnapTimer();
     if (!expanded) {
         restingFrame = panel.frame;
