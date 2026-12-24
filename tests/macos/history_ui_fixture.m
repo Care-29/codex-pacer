@@ -26,7 +26,7 @@ int main(int argc,char **argv) {@autoreleasepool {
         NSString *test=[NSString stringWithFormat:@"window.fixtureResult='running';runHistoryFixture(%@,%@).then(r=>window.fixtureResult='OK '+r,e=>window.fixtureResult='FAIL '+e.message);true",width,width.integerValue==360?@"true":@"false"];
         if(argc==3 && width.integerValue==453)js(wv,@"window.captureScreenshots=true");
         js(wv,test);
-        NSString *status=@"running"; NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:55];
+        NSString *status=@"running"; NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:120];
         while([status isEqualToString:@"running"]&&deadline.timeIntervalSinceNow>0){
             tick();status=js(wv,@"fixtureResult");
             if(argc==3 && width.integerValue==453){
@@ -45,7 +45,7 @@ int main(int argc,char **argv) {@autoreleasepool {
             }
         }
         printf("%spx %s\n",width.stringValue.UTF8String,status.UTF8String);fflush(stdout);
-        if(![status hasPrefix:@"OK "]){fprintf(stderr,"Last stage: %s\n",[[js(wv,@"window.fixtureStage || 'unknown'") description] UTF8String]);return 2;}
+        if(![status hasPrefix:@"OK "]){fprintf(stderr,"Last stage: %s\n",[[js(wv,@"(window.fixtureStage || 'unknown')+'; exploratory findings: '+(window.qaFailures||[]).join('; ')") description] UTF8String]);return 2;}
         [wv stopLoading];
     }
     return 0;

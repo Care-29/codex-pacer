@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEventHandler } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ChangeEventHandler } from 'react';
 import { createPortal } from 'react-dom';
 import { copy, useLocale } from './i18n';
 
@@ -32,6 +32,8 @@ export function DateTimePicker({ value, onChange, step = '1', disabled = false, 
   const t = copy[locale].dt;
   const inputRef = useRef<HTMLInputElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const dialogId = useId();
   const [open, setOpen] = useState(false);
 
   const initial = useMemo(() => parseLocal(value) ?? defaultFuture(), [value, open]);
@@ -46,7 +48,22 @@ export function DateTimePicker({ value, onChange, step = '1', disabled = false, 
     setSelDate(base);
     setCursorYear(base.getFullYear());
     setCursorMonth(base.getMonth());
+    setEditingPart(null);
   }, [open]);
+
+  const close = () => {
+    setEditingPart(null);
+    setOpen(false);
+    if (!disabled && !triggerRef.current?.matches(':disabled')) {
+      triggerRef.current?.focus({ preventScroll: true });
+    }
+  };
+  useLayoutEffect(() => {
+    if (open) sheetRef.current?.querySelector<HTMLElement>('button:not(:disabled)')?.focus({ preventScroll: true });
+  }, [open]);
+  useLayoutEffect(() => {
+    if (open && (disabled || triggerRef.current?.matches(':disabled'))) close();
+  });
 
   useEffect(() => {
     if (!open) return;
@@ -54,15 +71,28 @@ export function DateTimePicker({ value, onChange, step = '1', disabled = false, 
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        setOpen(false);
-        triggerRef.current?.focus();
+        close();
+      } else if (e.key === 'Tab') {
+        const sheet = sheetRef.current;
+        const targets = Array.from(sheet?.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),[tabindex]') ?? [])
+          .filter(el => el.tabIndex >= 0 && el.getClientRects().length > 0);
+        const first = targets[0], last = targets[targets.length - 1];
+        if (!first || !last) { e.preventDefault(); return; }
+        const active = document.activeElement;
+        if (!sheet?.contains(active) || (e.shiftKey ? active === first : active === last)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus({ preventScroll: true });
+        }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open]);
+  }, [open, disabled]);
 
   const commit = (next: Date) => {
+    // The selected timestamp may have passed while the calendar was open.
+    if (disabled || triggerRef.current?.matches(':disabled')) return;
+    if (next.getTime() <= Date.now()) { setSelDate(new Date(next)); return; }
     const formatted = toIsoLocal(next);
     const el = inputRef.current;
     if (el && el.value !== formatted) {
@@ -71,8 +101,7 @@ export function DateTimePicker({ value, onChange, step = '1', disabled = false, 
       el.dispatchEvent(new Event('input', { bubbles: true }));
       el.dispatchEvent(new Event('change', { bubbles: true }));
     }
-    setOpen(false);
-    triggerRef.current?.focus();
+    close();
   };
 
   const parsedCurrent = parseLocal(value);
@@ -158,6 +187,8 @@ export function DateTimePicker({ value, onChange, step = '1', disabled = false, 
         disabled={disabled}
         aria-label={ariaLabel}
         aria-expanded={open}
+        aria-haspopup="dialog"
+        aria-controls={open ? dialogId : undefined}
         className={`dt-trigger ${parsedCurrent ? '' : 'is-placeholder'} ${open ? 'is-open' : ''}`}
         onClick={() => !disabled && setOpen(true)}
       >
@@ -220,12 +251,11 @@ export function DateTimePicker({ value, onChange, step = '1', disabled = false, 
             className="dt-backdrop"
             onMouseDown={(e) => {
               if (e.target === e.currentTarget) {
-                setOpen(false);
-                triggerRef.current?.focus();
+                close();
               }
             }}
           >
-            <div className="dt-sheet" role="dialog" aria-modal="true" aria-label={t.dialogLabel}>
+            <div ref={sheetRef} id={dialogId} className="dt-sheet" role="dialog" aria-modal="true" aria-label={t.dialogLabel}>
               <div className="dt-sheet-head">
                 <div>
                   <strong>{t.dialogLabel}</strong>
@@ -236,8 +266,7 @@ export function DateTimePicker({ value, onChange, step = '1', disabled = false, 
                   className="btn-ghost dt-close"
                   aria-label={t.close}
                   onClick={() => {
-                    setOpen(false);
-                    triggerRef.current?.focus();
+                    close();
                   }}
                 >
                   <svg
@@ -315,6 +344,9 @@ export function DateTimePicker({ value, onChange, step = '1', disabled = false, 
                         key={date.toISOString()}
                         type="button"
                         disabled={isPastDay}
+                        aria-label={date.toLocaleDateString(locale === 'en' ? 'en-US' : 'zh-CN', { year:'numeric', month:'long', day:'numeric', weekday:'long' })}
+                        aria-pressed={isSelected}
+                        aria-current={isToday ? 'date' : undefined}
                         className={[
                           'dt-day',
                           outside ? 'is-outside' : '',
@@ -418,8 +450,7 @@ export function DateTimePicker({ value, onChange, step = '1', disabled = false, 
                   <button
                     type="button"
                     onClick={() => {
-                      setOpen(false);
-                      triggerRef.current?.focus();
+                      close();
                     }}
                   >
                     {t.cancel}

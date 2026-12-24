@@ -90,6 +90,8 @@ export function Select({
 }: Props) {
   const autoId = useId();
   const triggerId = id ?? autoId;
+  const listboxId = `${autoId}-listbox`;
+  const optionId = (index: number) => `${autoId}-option-${index}`;
   const selectRef = useRef<HTMLSelectElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -204,8 +206,20 @@ export function Select({
     };
   }, [open]);
 
+  // A portalled popup cannot stay interactive when its control, or the
+  // enclosing fieldset, becomes disabled during a refreshed snapshot.
+  useLayoutEffect(() => {
+    if (open && (disabled || triggerRef.current?.matches(':disabled'))) {
+      setOpen(false);
+      setActiveIndex(-1);
+    } else if (open && (activeIndex < 0 || !flatOptions[activeIndex] || flatOptions[activeIndex].disabled)) {
+      const index = flatOptions.findIndex((o) => o.value === strValue && !o.disabled);
+      const next = index >= 0 ? index : flatOptions.findIndex((o) => !o.disabled);
+      if (next !== activeIndex) setActiveIndex(next);
+    }
+  });
   const choose = (opt: OptionItem) => {
-    if (opt.disabled) return;
+    if (disabled || triggerRef.current?.matches(':disabled') || opt.disabled) return;
     setOpen(false);
     triggerRef.current?.focus();
     const el = selectRef.current;
@@ -266,6 +280,8 @@ export function Select({
         aria-label={ariaLabel}
         aria-haspopup="listbox"
         aria-expanded={open}
+        aria-controls={open ? listboxId : undefined}
+        aria-activedescendant={open && activeIndex >= 0 && flatOptions[activeIndex] ? optionId(activeIndex) : undefined}
         disabled={disabled}
         className={`select-trigger ${isPlaceholder ? 'is-placeholder' : ''} ${open ? 'is-open' : ''}`}
         onClick={() => {
@@ -310,6 +326,7 @@ export function Select({
         createPortal(
           <div
             ref={menuRef}
+            id={listboxId}
             role="listbox"
             className={`select-menu ${pos.up ? 'open-up' : 'open-down'}`}
             style={{
@@ -323,7 +340,7 @@ export function Select({
             {items.map((item, gi) => {
               if (item.kind === 'group') {
                 return (
-                  <div key={`g-${gi}-${item.label}`} className="select-group">
+                  <div key={`g-${gi}-${item.label}`} className="select-group" role="group" aria-label={item.label}>
                     <div className="select-group-label" title={item.title}>{item.label}</div>
                     {item.options.map((opt) => {
                       const idx = ++optionIdx;
@@ -335,6 +352,7 @@ export function Select({
                           title={opt.title}
                           type="button"
                           role="option"
+                          id={optionId(idx)}
                           aria-selected={isSelected}
                           aria-disabled={opt.disabled}
                           disabled={opt.disabled}
@@ -377,6 +395,7 @@ export function Select({
                   title={item.title}
                   type="button"
                   role="option"
+                  id={optionId(idx)}
                   aria-selected={isSelected}
                   aria-disabled={item.disabled}
                   disabled={item.disabled}

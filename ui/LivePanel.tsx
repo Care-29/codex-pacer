@@ -104,9 +104,34 @@ const blank = (): Draft => ({
 function Limits({ v, epoch, done, locale }: { v: LiveView; epoch: string; done: () => void; locale: Locale }) {
   const t = copy[locale].live;
   const level = (w: string) => v.rules[0]?.levels.find((l) => l.window === w)?.threshold ?? 0;
-  const [five, F] = useState(level('FiveHours')),
-    [week, W] = useState(level('Week')),
-    [msg, M] = useState('');
+  const [five, F] = useState(() => String(level('FiveHours'))),
+    [week, W] = useState(() => String(level('Week'))),
+    [msg, M] = useState<'guardSaved' | 'guardError' | null>(null),
+    [saving, setSaving] = useState(false);
+  const saveLock = useRef(false);
+  // A new server revision updates the fields without remounting the disclosure
+  // or losing its success/error message. Empty input is never a zero threshold.
+  useEffect(() => {
+    F(String(level('FiveHours')));
+    W(String(level('Week')));
+  }, [v.revision]);
+  const valid = [five, week].every((raw) => /^\d{1,3}$/.test(raw) && Number(raw) <= 100);
+  const save = async () => {
+    if (!valid || saveLock.current) return;
+    saveLock.current = true;
+    setSaving(true);
+    M(null);
+    try {
+      await live.limits(epoch, v.revision, Number(five), Number(week));
+      M('guardSaved');
+      done();
+    } catch {
+      M('guardError');
+    } finally {
+      saveLock.current = false;
+      setSaving(false);
+    }
+  };
   return (
     <details>
       <summary>{t.guardSummary}</summary>
@@ -114,27 +139,17 @@ function Limits({ v, epoch, done, locale }: { v: LiveView; epoch: string; done: 
       <div className="row">
         <label className="inline-field">
           {t.guard5h}{' '}
-          <input type="number" min="0" max="100" value={five} onChange={(e) => F(Number(e.target.value))} />%
+          <input type="number" min="0" max="100" step="1" disabled={saving} value={five} onChange={(e) => { F(e.target.value); M(null); }} />%
         </label>
         <label className="inline-field">
           {t.guardWeek}{' '}
-          <input type="number" min="0" max="100" value={week} onChange={(e) => W(Number(e.target.value))} />%
+          <input type="number" min="0" max="100" step="1" disabled={saving} value={week} onChange={(e) => { W(e.target.value); M(null); }} />%
         </label>
-        <button
-          onClick={() =>
-            live
-              .limits(epoch, v.revision, five, week)
-              .then(() => {
-                M(t.guardSaved);
-                done();
-              })
-              .catch(() => M(t.guardError))
-          }
-        >
-          {t.guardSave}
+        <button type="button" disabled={!valid || saving} onClick={() => void save()}>
+          {saving ? t.saving : t.guardSave}
         </button>
       </div>
-      {msg && <small>{msg}</small>}
+      {(!valid || msg) && <small role="status">{t[!valid ? 'guardError' : msg!]}</small>}
     </details>
   );
 }
@@ -288,8 +303,8 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
     if (confirmDiscard) setConfirmDiscard(false);
   };
   const { projects, groups, labels } = useMemo(
-    () => threadDirectory(v.projects ?? [], v.threads),
-    [v.projects, v.threads],
+    () => threadDirectory(v.projects ?? [], v.threads, locale),
+    [v.projects, v.threads, locale],
   );
   const selectedProject = projects.get(project);
   const hasThreads = project ? !!groups.get(project)?.length : labels.size > 0;
@@ -677,7 +692,7 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
           )}
           <footer>
             <div className="settings-group">
-              {ready && <Limits key={v.revision} v={v} epoch={s.epoch} done={reload} locale={locale} />}
+              {ready && <Limits v={v} epoch={s.epoch} done={reload} locale={locale} />}
               <CapsuleControls />
               {power && <div className="power-card">{power}</div>}
             </div>

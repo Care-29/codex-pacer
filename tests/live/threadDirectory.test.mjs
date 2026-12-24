@@ -73,3 +73,28 @@ test('titles need timestamps only within the same project, even with tied update
   assert.equal(labels.get(rows[3].id), 'Notes');
   assert.equal(labels.get(rows[4].id), 'Summary');
 });
+
+test('English metadata localizes generated labels and safe invalid dates without exposing IDs', () => {
+  const sidebar = [
+    { id: 'chatgpt:project:a', name: 'Shared', roots: [], created_at: '2026-12-01T09:00:00Z' },
+    { id: 'codex:project:a', name: 'Shared', roots: ['/work/shared'], created_at: 1700000000000 },
+    { id: 'codex:project:b', name: 'Shared', roots: ['/work/shared'], created_at: 1700000000000 },
+  ];
+  const en=projectLabels(sidebar,'en');
+  assert.match(en.get('chatgpt:project:a').detail,/^Cloud · Created/);
+  assert.match(en.get('chatgpt:project:a').tooltip,/no local path/);
+  assert.match(en.get('codex:project:a').detail,/^Local · Created/);
+  assert.notEqual(en.get('codex:project:a').label,en.get('codex:project:b').label);
+  const bad = ['synthetic-invalid-a','synthetic-invalid-b'].map(id=>({
+    id, project:'codex:project:a',title:'Synthetic thread',updated:Number.MAX_SAFE_INTEGER,
+  }));
+  const enRows=threadDirectory(sidebar,bad,'en').labels;
+  const zhRows=threadDirectory(sidebar,bad).labels;
+  assert.equal(new Set(enRows.values()).size,2);
+  assert.equal(new Set(zhRows.values()).size,2);
+  for(const row of enRows.values()) {
+    assert.match(row,/Time unknown/);
+    assert.ok(!row.includes('synthetic-invalid'));
+  }
+  for(const row of zhRows.values())assert.match(row,/时间未知/);
+});
