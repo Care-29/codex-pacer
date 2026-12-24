@@ -99,8 +99,7 @@ export function Select({
     top?: number;
     bottom?: number;
     left: number;
-    minWidth: number;
-    maxWidth: number;
+    width: number;
     maxHeight: number;
     up: boolean;
   } | null>(null);
@@ -111,23 +110,45 @@ export function Select({
   const selected = flatOptions.find((o) => o.value === strValue) ?? flatOptions[0];
   const isPlaceholder = !strValue && selected?.value === '';
 
-  const updatePosition = () => {
+  const computePosition = () => {
     const el = triggerRef.current;
-    if (!el) return;
+    if (!el) return null;
     const rect = el.getBoundingClientRect();
     const pad = 8;
     const spaceBelow = window.innerHeight - rect.bottom - pad;
     const spaceAbove = rect.top - pad;
     const up = spaceBelow < 190 && spaceAbove > spaceBelow;
-    const maxHeight = Math.min(280, Math.max(120, (up ? spaceAbove : spaceBelow) - 6));
-    const minWidth = Math.max(rect.width, 156);
-    const left = Math.max(pad, Math.min(rect.left, window.innerWidth - minWidth - pad));
-    const maxWidth = Math.min(window.innerWidth - left - pad, Math.max(rect.width, 400));
-    setPos(
-      up
-        ? { bottom: window.innerHeight - rect.top + 6, left, minWidth, maxWidth, maxHeight, up: true }
-        : { top: rect.bottom + 6, left, minWidth, maxWidth, maxHeight, up: false },
+    const maxHeight = Math.round(Math.min(280, Math.max(120, (up ? spaceAbove : spaceBelow) - 6)));
+    const preferredWidth = size === 'sm' ? Math.max(rect.width, 112) : Math.max(rect.width, 240);
+    const width = Math.round(Math.min(window.innerWidth - pad * 2, preferredWidth));
+    const left = Math.round(Math.max(pad, Math.min(rect.left, window.innerWidth - width - pad)));
+    return up
+      ? { bottom: Math.round(window.innerHeight - rect.top + 6), left, width, maxHeight, up: true }
+      : { top: Math.round(rect.bottom + 6), left, width, maxHeight, up: false };
+  };
+
+  const updatePosition = () => {
+    const next = computePosition();
+    if (!next) return;
+    setPos((prev) =>
+      prev &&
+      prev.top === next.top &&
+      prev.bottom === next.bottom &&
+      prev.left === next.left &&
+      prev.width === next.width &&
+      prev.maxHeight === next.maxHeight &&
+      prev.up === next.up
+        ? prev
+        : next,
     );
+  };
+
+  const openMenu = () => {
+    if (disabled) return;
+    setPos(computePosition());
+    const cur = flatOptions.findIndex((o) => o.value === strValue && !o.disabled);
+    setActiveIndex(cur >= 0 ? cur : flatOptions.findIndex((o) => !o.disabled));
+    setOpen(true);
   };
 
   useLayoutEffect(() => {
@@ -136,14 +157,16 @@ export function Select({
       return;
     }
     updatePosition();
-    const cur = flatOptions.findIndex((o) => o.value === strValue && !o.disabled);
-    setActiveIndex(cur >= 0 ? cur : flatOptions.findIndex((o) => !o.disabled));
-    const onScrollOrResize = () => updatePosition();
-    window.addEventListener('resize', onScrollOrResize);
-    window.addEventListener('scroll', onScrollOrResize, true);
+    const onResize = () => updatePosition();
+    const onScroll = (e: Event) => {
+      if (menuRef.current && e.target instanceof Node && menuRef.current.contains(e.target)) return;
+      updatePosition();
+    };
+    window.addEventListener('resize', onResize);
+    window.addEventListener('scroll', onScroll, true);
     return () => {
-      window.removeEventListener('resize', onScrollOrResize);
-      window.removeEventListener('scroll', onScrollOrResize, true);
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('scroll', onScroll, true);
     };
   }, [open]);
 
@@ -192,11 +215,11 @@ export function Select({
     if (disabled) return;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      if (!open) setOpen(true);
+      if (!open) openMenu();
       else move(1);
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
-      if (!open) setOpen(true);
+      if (!open) openMenu();
       else move(-1);
     } else if (e.key === 'Enter' || e.key === ' ') {
       if (open) {
@@ -227,7 +250,11 @@ export function Select({
         aria-expanded={open}
         disabled={disabled}
         className={`select-trigger ${isPlaceholder ? 'is-placeholder' : ''} ${open ? 'is-open' : ''}`}
-        onClick={() => !disabled && setOpen((v) => !v)}
+        onClick={() => {
+          if (disabled) return;
+          if (open) setOpen(false);
+          else openMenu();
+        }}
         onKeyDown={onKeyDown}
       >
         <span className="select-value">
@@ -271,8 +298,7 @@ export function Select({
               top: pos.top,
               bottom: pos.bottom,
               left: pos.left,
-              minWidth: pos.minWidth,
-              maxWidth: pos.maxWidth,
+              width: pos.width,
               maxHeight: pos.maxHeight,
             }}
           >

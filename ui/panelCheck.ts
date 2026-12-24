@@ -44,6 +44,13 @@ export async function checkPanel(view: LiveView) {
   const options = () => Array.from(document.querySelectorAll<HTMLButtonElement>('.select-menu [role=option]')).slice(1);
   project.click();
   await until(() => options().length === sidebar.length);
+  const menuEl = document.querySelector<HTMLElement>('.select-menu')!;
+  const mRect1 = menuEl.getBoundingClientRect();
+  if (mRect1.left < 0 || mRect1.right > window.innerWidth) throw Error('project_menu_bounds');
+  await new Promise((resolve) => setTimeout(resolve, 180));
+  const mRect2 = menuEl.getBoundingClientRect();
+  if (Math.abs(mRect2.width - mRect1.width) > 0.5 || Math.abs(mRect2.left - mRect1.left) > 0.5)
+    throw Error('project_menu_jitter');
   if (options().some((o, i) => o.textContent !== expected[i].name + (expected[i].detail ?? '') || o.title !== expected[i].tooltip))
     throw Error('sidebar_order');
   if (new Set(options().map((o) => o.textContent)).size !== sidebar.length) throw Error('duplicate_project');
