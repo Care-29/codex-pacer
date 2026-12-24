@@ -113,9 +113,15 @@ int main(void) {
         NSRect lifted = NSOffsetRect(panel.frame, 12, 38);
         assert(NSContainsRect(visible, lifted));
         drag(knob, lifted.origin);
-        assert(expanded && !anchor.edge && NSEqualRects(lifted, panel.frame));
+        assert(expanded && anchor.edge && !(PacerCapsulePrefs() & 64) && NSEqualRects(lifted, panel.frame));
         render();
         assert(NSEqualRects(lifted, panel.frame));
+        [host setFrame:NSOffsetRect(base, 21, -9) display:YES];
+        trackFrame(host.frame);
+        assert(!(PacerCapsulePrefs()&64) && NSEqualRects(NSOffsetRect(lifted,21,-9),panel.frame));
+        [host setFrame:base display:YES];
+        trackFrame(host.frame);
+        assert(NSEqualRects(lifted,panel.frame));
         click(foldButton);
         assert(NSMaxY(panel.frame) == NSMaxY(lifted));
         drag(knob, start.origin);
@@ -317,17 +323,38 @@ int main(void) {
             assert(!expanded && !plus.hidden && anchor.ratio==ratio);
             checkDock(host);
         }
-        // Outside bottom edge (-8pt outside) must NOT magnetically snap inside; inner past snapRange (-26pt) detaches.
+        // Outside bottom edge (-8pt outside) must NOT magnetically snap inside; a far drop remains followed.
         NSRect bottomDest = docked(host.frame, panel.frame.size, (PacerAnchor){3,.5,0});
         drag(summary, NSOffsetRect(bottomDest, 0, -8).origin);
         assert(anchor.edge == 3 && fabs(anchor.offsetY + 8) < 0.5 && NSEqualRects(panel.frame, NSOffsetRect(bottomDest, 0, -8)));
         NSRect topDest = docked(host.frame, panel.frame.size, (PacerAnchor){1,.5,0});
         drag(knob, NSOffsetRect(topDest, 0, -26).origin);
-        assert(!anchor.edge);
+        assert(anchor.edge && !(PacerCapsulePrefs()&64) && NSEqualRects(panel.frame,NSOffsetRect(topDest,0,-26)));
         drag(knob, NSOffsetRect(topDest, 0, -10).origin);
         assert(anchor.edge == 1 && anchor.offsetY == 0 && NSEqualRects(panel.frame, topDest));
+        // With no host geometry, moving a still-followed capsule must keep
+        // the flag and the actual drop, then rebase at the next host sample.
+        PacerCapsuleSet(PacerCapsulePrefs() | 8); // keep float visible when host is hidden
+        trackFrame(NSZeroRect);
+        NSPoint missingHostDrop=NSMakePoint(NSMinX(visible)+140,NSMidY(visible));
+        drag(knob,missingHostDrop);
+        assert(!(PacerCapsulePrefs()&64)&&pendingDockRebase&&NSEqualPoints(panel.frame.origin,missingHostDrop));
+        assert([capsulePreferences()[@"pendingDockRebase"] boolValue]);
+        trackFrame(host.frame);
+        assert(!pendingDockRebase&&!(PacerCapsulePrefs()&64)&&NSEqualPoints(panel.frame.origin,missingHostDrop));
+        NSRect priorHost=host.frame;
+        [host setFrame:NSOffsetRect(priorHost,14,11) display:YES];trackFrame(host.frame);
+        assert(NSEqualPoints(panel.frame.origin,NSMakePoint(missingHostDrop.x+14,missingHostDrop.y+11)));
+        [host setFrame:priorHost display:YES];trackFrame(host.frame);
+        PacerCapsuleSet(PacerCapsulePrefs() & ~8);
+        assert(!(PacerCapsulePrefs()&64)&&NSEqualPoints(panel.frame.origin,missingHostDrop));
         [followItem.target menu:followItem];
-        assert(!anchor.edge);
+        assert(!anchor.edge && (PacerCapsulePrefs()&64));
+        // A fixed capsule remains fixed even when dragged near an edge;
+        // it must not magnetically snap or re-enable following by itself.
+        NSRect fixedNear=NSOffsetRect(topDest,0,-10);
+        drag(knob,fixedNear.origin);
+        assert(!anchor.edge&&(PacerCapsulePrefs()&64)&&NSEqualRects(panel.frame,fixedNear));
         // Upper half relative to host -> expands downward; lower half -> expands upward
         NSPoint upperMid = NSMakePoint(round(NSMidX(base)-180),round(NSMidY(base)+120));
         drag(summary, upperMid);
@@ -395,17 +422,29 @@ int main(void) {
             object:panel queue:nil usingBlock:^(NSNotification *n){(void)n;if(idleMorphing)idleFrames++;}];
         [NSNotificationCenter.defaultCenter postNotificationName:NSMenuDidBeginTrackingNotification object:capsuleMenu];
         assert(!idleEligible());
-        idleTick(100,idleEligible(),NO,NO);idleTick(105,idleEligible(),NO,NO);
+        idleTick(idleEligible(),NO,NO);
         assert(!idleMinimized);
         [NSNotificationCenter.defaultCenter postNotificationName:NSMenuDidEndTrackingNotification object:capsuleMenu];
         assert(idleEligible());
-        idleTick(106,YES,NO,NO);idleTick(109,YES,NO,NO);
+        idleTick(YES,NO,NO);
         assert(idleMinimized&&panel.windowNumber==number&&NSWidth(panel.frame)==idleDiameter&&miniView.visibleRect.size.width==idleDiameter);
         assert(!miniView.hidden&&summary.hidden);
-        idleTick(110,YES,YES,NO);
+        idleTick(YES,YES,NO);
         assert(!idleMinimized&&NSEqualRects(fullFrame,panel.frame)&&panel.windowNumber==number&&!summary.hidden&&miniView.hidden&&idleFrames>1);
         [NSNotificationCenter.defaultCenter removeObserver:idleMonitor];
-        PacerCapsuleSet(PacerCapsulePrefs() & ~128);
+        // Restore the mini bar and drag it; moving alone cannot change the
+        // selected follow preference, even after a rapid leave/enter cycle.
+        NSRect afterHover=NSOffsetRect(panel.frame,40,-35);
+        drag(knob,afterHover.origin);
+        assert(!(PacerCapsulePrefs()&64)&&NSEqualRects(panel.frame,afterHover));
+        idleTick(YES,NO,NO); assert(idleMinimized && !(PacerCapsulePrefs()&64));
+        idleTick(YES,YES,NO); assert(!idleMinimized && NSEqualRects(panel.frame,afterHover));
+        PacerCapsuleSet(PacerCapsulePrefs() | 64);
+        idleTick(YES,NO,NO); assert(idleMinimized && (PacerCapsulePrefs()&64));
+        idleTick(YES,YES,NO);assert(!idleMinimized);
+        drag(knob,NSOffsetRect(afterHover,20,-15).origin);
+        assert((PacerCapsulePrefs()&64)&&NSEqualRects(panel.frame,NSOffsetRect(afterHover,20,-15)));
+        PacerCapsuleSet(PacerCapsulePrefs() & ~(128|64));
         sessionActive=NO;
         render();
         assert(!panel.visible);

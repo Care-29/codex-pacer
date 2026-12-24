@@ -20,7 +20,7 @@ static NSData *renderRing(void){
     [miniView cacheDisplayInRect:miniView.bounds toBitmapImageRep:image];
     return [image representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
 }
-static void blockedTick(CFTimeInterval now){idleTick(now,NO,NO,NO);idleTick(now+10,NO,NO,NO);assert(!idleMinimized);}
+static void blockedTick(void){idleTick(NO,NO,NO);assert(!idleMinimized);}
 int main(void){@autoreleasepool{
     [NSApplication sharedApplication];
     NSWindow *shell=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,610,680) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
@@ -30,14 +30,13 @@ int main(void){@autoreleasepool{
     data=(PacerGauge){.ready=1,.wait=3,.five=70,.week=40};
     trackFrame(host);renderCurrent();
     assert(!(PacerCapsulePrefs()&128)&&!idleMinimized&&miniView.hidden);
-    // In test mode the real timer is not installed. The same production tick
-    // consumes an explicit monotonic time and a verified pointer result.
+    // In test mode the fallback poll is not installed. The production state
+    // transition consumes a verified synthetic pointer result immediately.
     PacerCapsuleSet(PacerCapsulePrefs()|128);
     assert(idleMiniEnabled&&!idleTimer&&[capsulePreferences()[@"idleMini"] boolValue]);
     NSRect full=panel.frame;
-    idleTick(100,YES,NO,NO);idleTick(102.999,YES,NO,NO);assert(!idleMinimized);
-    idleTick(103,YES,YES,NO);assert(!idleMinimized);
-    idleTick(104,YES,NO,NO);idleTick(107,YES,NO,NO);testMini();
+    idleTick(YES,YES,NO);assert(!idleMinimized);
+    idleTick(YES,NO,NO);testMini(); // one pointer-exit result, no clock or wait
     assertFrame(miniFrameForBar(full,screen));
     assert(miniFraction(data.five)==.7&&miniFraction(data.week)==.4&&[miniCount() isEqual:@"3"]);
     assert([[miniView accessibilityLabel] containsString:@"待发 3"]);
@@ -63,46 +62,54 @@ int main(void){@autoreleasepool{
     NSPoint center=NSMakePoint(NSMidX(panel.frame),NSMidY(panel.frame));
     assert(capsuleHoverAt(center,panel.windowNumber));
     assert(!capsuleHoverAt(center,panel.windowNumber+1)); // foreground cover
-    idleTick(108,YES,YES,YES);assert(idleMinimized); // drag from another app
-    idleTick(109,YES,YES,NO);assert(!idleMinimized&&miniView.hidden&&!summary.hidden&&!cardView.hidden);
+    idleTick(YES,YES,YES);assert(idleMinimized); // drag from another app
+    idleTick(YES,YES,NO);assert(!idleMinimized&&miniView.hidden&&!summary.hidden&&!cardView.hidden);
     assertFrame(followed);
     // Same physical anchor after repeated ring -> full, settings off, and host detachment.
-    idleTick(110,YES,NO,NO);idleTick(113,YES,NO,NO);testMini();
+    idleTick(YES,NO,NO);testMini();
     PacerCapsuleSet(PacerCapsulePrefs()|64);assert(!anchor.edge&&idleMinimized);
     NSRect detached=panel.frame, detachedFull=restingFrame;
     trackFrame(host);assertFrame(detached);
     PacerCapsuleSet(PacerCapsulePrefs()&~128);assert(!idleMinimized&&!idleMiniEnabled&&miniView.hidden);assertFrame(detachedFull);
-    PacerCapsuleSet(PacerCapsulePrefs()|128);idleTick(120,YES,NO,NO);idleTick(123,YES,NO,NO);testMini();
+    PacerCapsuleSet(PacerCapsulePrefs()|128);idleTick(YES,NO,NO);testMini();
     [miniView accessibilityPerformPress];assert(!idleMinimized);assertFrame(detachedFull);
     // Expanded editor, active drag, live resize and hidden/sleep are ineligible.
-    // Explicit synthetic time does not activate the user-facing window.
-    dragging=YES;assert(!idleEligible());blockedTick(130);dragging=NO;
-    liveResizing=YES;assert(!idleEligible());blockedTick(140);liveResizing=NO;
-    expanded=YES;restingFrame=panel.frame;expandedUp=NO;renderCurrent();assert(!idleEligible());blockedTick(150);PacerCollapse();
-    idleTick(160,YES,NO,NO);idleTick(163,YES,NO,NO);testMini();
+    // Explicit synthetic pointer input does not activate the user-facing window.
+    dragging=YES;assert(!idleEligible());blockedTick();dragging=NO;
+    liveResizing=YES;assert(!idleEligible());blockedTick();liveResizing=NO;
+    expanded=YES;restingFrame=panel.frame;expandedUp=NO;renderCurrent();assert(!idleEligible());blockedTick();PacerCollapse();
+    idleTick(YES,NO,NO);testMini();
     PacerCapsuleSet(PacerCapsulePrefs()|16);assert(!idleMinimized&&miniView.hidden&&!panel.visible);
     PacerCapsuleSet(PacerCapsulePrefs()&~16);
-    idleTick(170,YES,NO,NO);idleTick(173,YES,NO,NO);testMini();
+    idleTick(YES,NO,NO);testMini();
     fixtureMode=NO;trackFrame(NSZeroRect);assert(!idleMinimized&&!panel.visible);
-    fixtureMode=YES;trackFrame(host);assert(!idleMinimized); // restore full, then wait again
-    idleTick(180,YES,NO,NO);idleTick(183,YES,NO,NO);testMini();
+    fixtureMode=YES;trackFrame(host);assert(!idleMinimized); // restore full, then recheck pointer immediately
+    idleTick(YES,NO,NO);testMini();
     sessionActive=NO;renderCurrent();assert(!idleMinimized&&!panel.visible);
     sessionActive=YES;renderCurrent();assert(!idleMinimized);
-    idleTick(190,YES,NO,NO);idleTick(193,YES,NO,NO);testMini();
+    idleTick(YES,NO,NO);testMini();
     data.ready=0;renderCurrent();assert(!idleMinimized&&miniView.hidden&&!panel.visible);
     data.ready=1;renderCurrent();assert(!idleMinimized);
     // A bottom-attached ring uses the lower anchor. A host change and theme
     // switch still restore the full bar at the correct screen position.
     anchor=(PacerAnchor){3,.31,0,0};mode=1;renderCurrent();full=panel.frame;
-    idleTick(200,YES,NO,NO);idleTick(203,YES,NO,NO);testMini();assert(idleMiniUp&&NSMinY(panel.frame)==NSMinY(full));
+    idleTick(YES,NO,NO);testMini();assert(idleMiniUp&&NSMinY(panel.frame)==NSMinY(full));
     NSRect bottomRing=panel.frame;PacerCapsuleSetTheme(2);assertFrame(bottomRing);
     PacerCapsuleSet(PacerCapsulePrefs()|64);assertFrame(bottomRing);
     PacerCapsuleSetTheme(0);assertFrame(bottomRing);
-    detachedFull=restingFrame;idleTick(204,YES,YES,NO);assertFrame(detachedFull);
-    // Pointer leaving immediately after hover starts a new three-second delay.
-    idleTick(205,YES,NO,NO);idleTick(207.999,YES,NO,NO);assert(!idleMinimized);
-    idleTick(208,YES,NO,NO);testMini();
+    detachedFull=restingFrame;idleTick(YES,YES,NO);assertFrame(detachedFull);
+    // Rapid repeated leave/enter cycles neither wait nor drift. The part of
+    // the former circle outside the short bar keeps hover from oscillating.
+    for(int i=0;i<5;i++) {
+        idleTick(YES,NO,NO);testMini();
+        NSRect previousRing=panel.frame;
+        idleTick(YES,YES,NO);assert(!idleMinimized);assertFrame(detachedFull);
+        NSPoint extension=NSMakePoint(NSMidX(previousRing),NSMaxY(previousRing)-1);
+        if(!NSPointInRect(extension,panel.frame))assert(capsuleHoverAt(extension,0));
+        idleTick(YES,YES,NO);assert(!idleMinimized);
+    }
+    idleTick(YES,NO,NO);testMini();
     PacerCapsuleSet(PacerCapsulePrefs()&~128);assert(!idleMinimized&&!idleMiniEnabled);
     [panel orderOut:nil];
-    puts("AppKit idle capsule OK: default off, synthetic 3s clock, dual rings/queue count, unknown vs zero, six themes, hover/cover, attach/detach, upward anchor, drag/editor hold, hide/host/screen/account visibility, disable and persisted full frame.");
+    puts("AppKit idle capsule OK: default off, immediate pointer enter/exit, dual rings/queue count, unknown vs zero, six themes, hover/cover, attach/detach, upward anchor, drag/editor hold, hide/host/screen/account visibility, disable and persisted full frame.");
 }return 0;}

@@ -15,9 +15,9 @@ static NSRect docked(NSRect host, NSSize size, PacerAnchor a){
     CGFloat y=(a.edge==3?0:1)*dy;
     return NSMakeRect(round(NSMinX(host)+x)+a.offsetX,round(NSMinY(host)+y)+a.offsetY,size.width,size.height);
 }
-// Resizing a docked bar is not a new drag: preserve its screen anchor,
-// including a bar that becomes wider than the available horizontal travel.
-// Keep the relative ratio bounded and store the small residual separately.
+// Preserve the actual followed bar position after resizing or dragging,
+// including offsets beyond the host and widths larger than horizontal travel.
+// Keep the relative ratio bounded and store the residual separately.
 static PacerAnchor anchorForBar(NSRect host, NSRect bar, NSInteger edge) {
     CGFloat travel = MAX(0, NSWidth(host) - NSWidth(bar));
     PacerAnchor a = {edge, travel > 0 ? unit((NSMinX(bar)-NSMinX(host))/travel) : .5, 0, 0};
@@ -27,8 +27,8 @@ static PacerAnchor anchorForBar(NSRect host, NSRect bar, NSInteger edge) {
     return a;
 }
 static PacerAnchor nearestEdge(NSRect host,NSRect f){
-    // Only attach if the anchor can reproduce the actual drop position.
-    // Clamping a ratio outside the host would pull the window sideways.
+    // Choose a nearby magnetic edge only; this helper does not select the
+    // user's follow preference. Farther drops retain their follow offset.
     if (NSIsEmptyRect(host) || NSMinX(f) < NSMinX(host) || NSMaxX(f) > NSMaxX(host))
         return (PacerAnchor){0,.5,0,0};
     CGFloat top = NSMaxY(f)-NSMaxY(host), bottom = NSMinY(f)-NSMinY(host);

@@ -161,6 +161,8 @@ window.runHistoryFixture=async(width,full)=>{
   check((fixture.prefs&68)===68,'both capsule settings kept');
   const mini=qa('#capsule-settings input[type=checkbox]')[4];
   check(!mini.checked&&mini.closest('label').textContent.includes('最小化浮窗'),'idle option off by default and separate from hide');
+  check(mini.closest('label').textContent.includes('鼠标移出')&&!mini.closest('label').textContent.includes('3 秒'),'mini copy says immediate pointer exit, no delay');
+  check(qa('#capsule-settings p')[0].textContent.includes('仅通过下方开关或右键菜单'),'attachment copy requires explicit change');
   await wait(()=>!mini.disabled,'idle mini control ready after detach write');
   mini.click();await wait(()=>!!(fixture.prefs&128)&&mini.checked&&!mini.disabled,'idle mini enabled');
   check((fixture.prefs&68)===68&&!(fixture.prefs&16),'idle option does not overwrite existing settings or hide');
