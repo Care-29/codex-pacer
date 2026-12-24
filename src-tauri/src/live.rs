@@ -60,6 +60,16 @@ impl Runtime {
         } else if !queue_accepted(&tx, &k)? {
             return Err(Error::NotReady);
         }
+        // A new task cannot reuse a retained history identity.
+        if msg.version.is_none()
+            && tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM dispatch_history WHERE account_key=? AND task_id=?)",
+                params![k, msg.id],
+                |r| r.get::<_, bool>(0),
+            )?
+        {
+            return Err(Error::Conflict);
+        }
         let n = if let Some(v) = msg.version {
             tx.execute("UPDATE tasks SET body=?,target_id=?,version=version+1 WHERE account_key=? AND task_id=? AND version=?",params![msg.body,msg.target,k,msg.id,v])?
         } else {

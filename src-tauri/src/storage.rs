@@ -93,7 +93,7 @@ impl Store {
                     .0;
                 tx.execute_batch(ddl)?;
             }
-            1..=7 => {
+            1..=8 => {
                 tx.prepare("SELECT account_key,task_id,target_id,version,body FROM tasks LIMIT 0")?;
                 tx.prepare(RECOVER)?;
             }
@@ -134,7 +134,15 @@ impl Store {
            account_key TEXT NOT NULL, task_id TEXT NOT NULL, checked INTEGER NOT NULL, missed INTEGER NOT NULL,
            PRIMARY KEY(account_key,task_id), FOREIGN KEY(account_key,task_id) REFERENCES tasks ON DELETE CASCADE
         ) WITHOUT ROWID;")?;
+        if version < 8 {
+            tx.execute_batch(include_str!("../sql/0008_dispatch_history.sql"))?;
+        }
+        tx.prepare("SELECT updated_at,status FROM dispatch_history LIMIT 0")?;
+        tx.prepare("SELECT version,body FROM dispatch_versions LIMIT 0")?;
+        tx.prepare("SELECT status,queue_id FROM dispatch_attempts LIMIT 0")?;
         tx.commit()?;
+        // Full history bodies are private and must not remain in freed SQLite pages.
+        db.pragma_update(None, "secure_delete", "ON")?;
         Ok(Self { db })
     }
     pub(super) fn snapshot(&mut self, key: &str) -> Result<(Vec<Task>, Vec<Attempt>)> {

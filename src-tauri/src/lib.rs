@@ -200,3 +200,5 @@ pub mod quota;
 
 pub mod live;
 pub mod taskdesk;
+
+pub mod history;
