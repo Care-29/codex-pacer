@@ -623,13 +623,62 @@ mod tests {
         assert!(r.snapshot().unwrap().unresolved.is_empty());
     }
     #[test]
+    fn real_dual_threshold_equality_waits_and_only_safe_recovery_is_eligible() {
+        let (mut r, e) = setup(Store::memory().unwrap());
+        let n = now();
+        let p = plan(&mut r, &e, n);
+        r.set_guard_rules(
+            &e,
+            0,
+            vec![Rule {
+                revision: 1,
+                days: 127,
+                start: 0,
+                end: 0,
+                all_day: true,
+                levels: vec![
+                    Level {
+                        window: Window::FiveHours,
+                        id: 1,
+                        threshold: 15.,
+                        action: Action::Stop,
+                    },
+                    Level {
+                        window: Window::Week,
+                        id: 2,
+                        threshold: 20.,
+                        action: Action::Stop,
+                    },
+                ],
+            }],
+        )
+        .unwrap();
+        let mut v = bridge::synthetic();
+        for (five, week) in [(15., 80.), (70., 20.), (15., 20.)] {
+            v.quota.five = five;
+            v.quota.week = week;
+            let (rows, stop) = review(&mut r, &e, &v, n).unwrap();
+            assert!(stop);
+            assert_eq!(rows[0].1, Decision::WaitGuard);
+            assert!(reserve(&mut r, &e, &p, &v, n, None).is_err());
+        }
+        v.quota.five = 15.01;
+        v.quota.week = 20.01;
+        assert_eq!(
+            review(&mut r, &e, &v, n).unwrap().0[0].1,
+            Decision::Eligible(n)
+        );
+        assert!(r.snapshot().unwrap().unresolved.is_empty());
+    }
+
+    #[test]
     fn live_rechecks_change_after_due_before_claim() {
         let (mut r, e) = setup(Store::memory().unwrap());
         let n = now();
         let p = plan(&mut r, &e, n);
         let v = bridge::synthetic();
         assert!(reserve(&mut r, &e, &p, &v, n - 1, None).is_err());
-        r.pause_plan(&e, "m", 1, true).unwrap();
+        r.pause_plan_at(&e, "m", 1, true, n).unwrap();
         assert!(reserve(&mut r, &e, &p, &v, n, None).is_err());
         assert!(r.snapshot().unwrap().unresolved.is_empty());
     }

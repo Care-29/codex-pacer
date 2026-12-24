@@ -108,7 +108,7 @@ impl Runtime {
    SELECT account_key,task_id,?2,CASE WHEN paused=1 THEN 0 ELSE min(3601,?2-due) END FROM plans
    WHERE account_key=?1 AND due<=?2
    ON CONFLICT(account_key,task_id) DO UPDATE SET
-    missed=CASE WHEN ?2<checked THEN 3601 WHEN ?2-checked<=3 OR EXISTS(SELECT 1 FROM plans p WHERE p.account_key=?1 AND p.task_id=excluded.task_id AND paused=1) THEN missed ELSE min(3601,missed+?2-checked) END,checked=?2
+    missed=CASE WHEN ?2<checked THEN 3601 WHEN ?2-checked<=3 OR EXISTS(SELECT 1 FROM plans p WHERE p.account_key=?1 AND p.task_id=excluded.task_id AND paused=1) THEN missed ELSE min(3601,missed+max(0,?2-max(checked,(SELECT p.due FROM plans p WHERE p.account_key=?1 AND p.task_id=excluded.task_id)))) END,checked=?2
     WHERE checked!=?2",params![k,now])?;
         let out = {
             let mut st =

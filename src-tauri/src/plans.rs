@@ -1,7 +1,7 @@
 //! Persist immutable absolute deadlines. Old v1 drafts do not become runnable.
 use crate::scheduler::{self, BusyPolicy, Clock, Decision, State, Trigger, Window};
 use crate::{Attempt, Epoch, Error, Result, Runtime};
-use rusqlite::{params, TransactionBehavior};
+use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -88,11 +88,74 @@ impl Runtime {
         Ok(())
     }
     pub fn pause_plan(&mut self, e: &Epoch, id: &str, v: i64, paused: bool) -> Result<()> {
+        self.pause_plan_inner(e, id, v, paused, None)
+    }
+    /// A manual pause/resume has an explicit local time. Persist its boundary
+    /// with the task version, so an unobserved paused interval after a restart
+    /// cannot consume the ordinary missed-send allowance.
+    pub fn pause_plan_at(
+        &mut self,
+        e: &Epoch,
+        id: &str,
+        v: i64,
+        paused: bool,
+        now: i64,
+    ) -> Result<()> {
+        if now < 0 {
+            return Err(Error::Invalid);
+        }
+        self.pause_plan_inner(e, id, v, paused, Some(now))
+    }
+    fn pause_plan_inner(
+        &mut self,
+        e: &Epoch,
+        id: &str,
+        v: i64,
+        paused: bool,
+        now: Option<i64>,
+    ) -> Result<()> {
         let key = self.authorize(e)?.to_owned();
+        let desktop_now = if key.starts_with("desktop/") {
+            Some(now.ok_or(Error::Invalid)?)
+        } else {
+            None
+        };
         let tx = self
             .store
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if let Some(n) = desktop_now {
+            let (was_paused, due): (bool, i64) = tx
+                .query_row(
+                    "SELECT paused,due FROM plans WHERE account_key=? AND task_id=?",
+                    params![key, id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?
+                .ok_or(Error::Conflict)?;
+            if was_paused != paused {
+                let prior: Option<(i64, i64)> = tx
+                    .query_row(
+                        "SELECT checked,missed FROM desktop_wait WHERE account_key=? AND task_id=?",
+                        params![key, id],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .optional()?;
+                let (checked, mut missed) = prior.unwrap_or((due, 0));
+                if prior.is_some() && n < checked {
+                    missed = 3601;
+                } else if !was_paused
+                    && n >= due
+                    && (prior.is_none() || n.saturating_sub(checked) > 3)
+                {
+                    missed = missed
+                        .saturating_add(n.saturating_sub(checked.max(due)))
+                        .min(3601);
+                }
+                tx.execute("INSERT INTO desktop_wait(account_key,task_id,checked,missed) VALUES(?,?,?,?)
+                    ON CONFLICT(account_key,task_id) DO UPDATE SET checked=excluded.checked,missed=excluded.missed",params![key,id,n,missed])?;
+            }
+        }
         bump(&tx, &key, id, v)?;
         if tx.execute(
             "UPDATE plans SET paused=? WHERE account_key=? AND task_id=?",

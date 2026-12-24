@@ -270,3 +270,53 @@ fn exact_attempt_identity_and_reason_allowlist_are_enforced() {
     let d = r.dispatch_detail(&e, "id", None, 0, 19).unwrap();
     assert_eq!(d.message.body, "fixture");
 }
+
+#[test]
+fn editing_after_precheck_before_claim_never_sends_old_version() {
+    let mut r = Runtime::new(Store::memory().unwrap());
+    let e = bind(&mut r, "desktop/a");
+    task(&mut r, &e, "id", None, "synthetic old version", 10);
+    let old = r.begin_dispatch(&e, "id", 1, &info(), 15).unwrap();
+    task(&mut r, &e, "id", Some(1), "synthetic revised message", 16);
+    assert!(r.reserve_dispatch(&e, &old, 17).is_err());
+    assert!(r.snapshot().unwrap().unresolved.is_empty());
+    r.dispatch_error(&e, &old, "changed", 17).unwrap();
+    let before = r.dispatch_detail(&e, "id", Some(1), 0, 17).unwrap();
+    assert_eq!(before.record.status, Status::NotSent);
+    assert_eq!(before.message.body, "synthetic old version");
+    let current = r.begin_dispatch(&e, "id", 2, &info(), 21).unwrap();
+    r.reserve_dispatch(&e, &current, 22).unwrap();
+    assert!(r.dispatch_received(&e, &old, "old-queue", 23).is_err());
+    r.dispatch_received(&e, &current, "current-queue", 24)
+        .unwrap();
+    let history = r.dispatch_detail(&e, "id", None, 0, 25).unwrap();
+    assert_eq!(history.message.body, "synthetic revised message");
+    assert_eq!(history.attempts.items.len(), 2);
+    assert_eq!(history.record.status, Status::Received);
+}
+
+#[test]
+fn switching_account_midclaim_cannot_apply_late_receipt_or_replay() {
+    let mut r = Runtime::new(Store::memory().unwrap());
+    let a = bind(&mut r, "desktop/a");
+    task(&mut r, &a, "id", None, "synthetic account a", 10);
+    let attempt = r.begin_dispatch(&a, "id", 1, &info(), 15).unwrap();
+    r.reserve_dispatch(&a, &attempt, 16).unwrap();
+    let b = bind(&mut r, "desktop/b");
+    assert!(r.dispatch_received(&a, &attempt, "late-queue", 17).is_err());
+    assert!(r
+        .dispatch_received(&b, &attempt, "foreign-queue", 17)
+        .is_err());
+    assert!(r
+        .dispatch_history(&b, None, 0, 17)
+        .unwrap()
+        .items
+        .is_empty());
+    let returned = bind(&mut r, "desktop/a");
+    r.recover_dispatch_history(&returned, 18).unwrap();
+    assert_eq!(r.snapshot().unwrap().unresolved, [attempt]);
+    assert!(r.begin_dispatch(&returned, "id", 1, &info(), 19).is_err());
+    let detail = r.dispatch_detail(&returned, "id", None, 0, 19).unwrap();
+    assert_eq!(detail.record.status, Status::Unknown);
+    assert_eq!(detail.message.body, "synthetic account a");
+}

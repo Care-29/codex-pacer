@@ -199,7 +199,7 @@ fn pause_plan(
         .0
         .lock()
         .map_err(|_| "core_unavailable")?
-        .pause_plan(&epoch, &id, version, paused)
+        .pause_plan_at(&epoch, &id, version, paused, background::now())
         .map_err(code)
 }
 fn code(e: Error) -> &'static str {
