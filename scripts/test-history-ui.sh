@@ -17,4 +17,9 @@ mock=Path('tests/macos/history_ui_fixture.js').read_text()
 (out/'index.html').write_text("""<!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:"><style>"""+css+"</style></head><body><main id=root></main><script>"+mock+"</script><script type=module>"+js+"</script></body></html>")
 PY
 xcrun clang -fobjc-arc -framework Cocoa -framework WebKit tests/macos/history_ui_fixture.m -o "$fixture/check"
-"$fixture/check" "$fixture/index.html"
+if test -n "${PACER_HISTORY_SCREENSHOTS:-}"; then
+    mkdir -p "$PACER_HISTORY_SCREENSHOTS"
+    "$fixture/check" "$fixture/index.html" "$PACER_HISTORY_SCREENSHOTS"
+else
+    "$fixture/check" "$fixture/index.html"
+fi

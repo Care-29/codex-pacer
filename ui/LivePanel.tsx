@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { api, plansApi, type Plan, type Snapshot, type Task, type UsageSample } from './ipc';
 import type { Rule } from './guards';
 import { CapsuleControls } from './CapsuleControls';
-import { HistoryPanel, historyLabel } from './HistoryPanel';
+import { HistoryIcon, HistoryPanel, historyLabel } from './HistoryPanel';
 import { Select } from './Select';
 import { DateTimePicker } from './DateTimePicker';
 import { MascotLogo } from './MascotLogo';
@@ -173,6 +173,8 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
   const initialDraftRef = useRef<Draft | null>(null);
   const navTimerRef = useRef<number | null>(null);
   const homeNewBtnRef = useRef<HTMLButtonElement>(null);
+  const historyBtnRef = useRef<HTMLButtonElement>(null);
+  const restoreHistoryFocus = useRef(false);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const inFlight = useRef(false);
   // LivePanel is keyed by binding epoch. Bridge the refresh after a successful save.
@@ -450,6 +452,12 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
         : (t.errors[v.status] ?? t.statusVerifying);
   const historyVisible = showHistory && !draft && s.mode === 'Ready';
   useEffect(() => { if (s.mode !== 'Ready') setShowHistory(false); }, [s.mode]);
+  useEffect(() => {
+    if (!historyVisible && restoreHistoryFocus.current) {
+      restoreHistoryFocus.current = false;
+      historyBtnRef.current?.focus({ preventScroll: true });
+    }
+  }, [historyVisible]);
   const homePaneClass = [
     'panel-pane home-pane',
     historyVisible ? 'is-hidden' : '',
@@ -519,17 +527,21 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
               {t.received}
             </p>
           )}
-          <div className="row heading">
+          <div className="row heading history-home-heading">
             <div className="home-heading-title">
               <h1>{t.heading}</h1>
               {preserved && <span className="draft-badge">{t.draftBadge}</span>}
             </div>
-            <button ref={homeNewBtnRef} className="primary" disabled={!ready || !!draft} onClick={() => openCompose()}>
-              {t.newMessage}
-            </button>
+            <div className="home-heading-actions">
+              <div className="history-entry">
+                <button ref={historyBtnRef} type="button" disabled={s.mode !== 'Ready'} onClick={() => setShowHistory(true)}><HistoryIcon size={14} /><span>{historyLabel(locale)}</span></button>
+              </div>
+              <button ref={homeNewBtnRef} className="primary" disabled={!ready || !!draft} onClick={() => openCompose()}>
+                {t.newMessage}
+              </button>
+            </div>
           </div>
           {note && <p role="status">{note}</p>}
-          <div className="history-entry"><button type="button" disabled={s.mode !== 'Ready'} onClick={() => setShowHistory(true)}>{historyLabel(locale)}</button></div>
           {ready && !s.tasks.length && (
             <div className="empty">
               <div className="empty-icon" aria-hidden="true">
@@ -677,7 +689,10 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
           </footer>
         </section>
 
-        {historyVisible && <HistoryPanel key={s.epoch} epoch={s.epoch} locale={locale} pending={v.pending} onBack={() => setShowHistory(false)} />}
+        {historyVisible && <HistoryPanel key={s.epoch} epoch={s.epoch} locale={locale} pending={v.pending} onBack={() => {
+          restoreHistoryFocus.current = true;
+          setShowHistory(false);
+        }} />}
 
         {!draft && !historyVisible && navPhase === 'returning' && leavingCompose && (
           <section className="panel-pane compose-pane is-leaving-back" aria-hidden="true">
