@@ -42,6 +42,12 @@ pub fn sanitize(a: &Value, b: &Value, first: &Value, last: &Value, now: i64) -> 
 
 // Never propagate or log the server's raw error, which can contain private data.
 fn rpc_error(method: &str, error: &Value) -> &'static str {
+    // Only protocol-level absence/incompatible parameters may enable the
+    // legacy directory path. Network, authentication, timeout and malformed
+    // responses must not silently broaden the displayed directory.
+    if method == "thread/list" && matches!(error["code"].as_i64(), Some(-32601 | -32602)) {
+        return "directory_unsupported";
+    }
     if !matches!(method, "account/read" | "account/rateLimits/read") {
         return "read_failed";
     }
