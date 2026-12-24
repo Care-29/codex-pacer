@@ -10,4 +10,5 @@ v0.1.0 is an early preview for Apple Silicon macOS, locally verified on macOS 26
 - [v0.1.0 release and caveats](https://github.com/Care-29/codex-pacer/releases/tag/v0.1.0)
 - [Apple Silicon DMG](https://github.com/Care-29/codex-pacer/releases/download/v0.1.0/Codex-Pacer-0.1.0-macos-arm64.dmg)
 - [SHA-256 checksums](https://github.com/Care-29/codex-pacer/releases/download/v0.1.0/SHA256SUMS)
-- [English architecture and privacy](https://github.com/Care-29/codex-pacer/blob/main/docs/HOW_IT_WORKS.en.md)
+- [工作原理：接入、读取及原生队列提交](https://github.com/Care-29/codex-pacer/blob/main/docs/HOW_IT_WORKS.zh-CN.md)
+- [How it connects, reads and submits native queued messages](https://github.com/Care-29/codex-pacer/blob/main/docs/HOW_IT_WORKS.en.md)
