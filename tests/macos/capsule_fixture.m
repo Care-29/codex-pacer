@@ -191,14 +191,35 @@ int main(void){@autoreleasepool{[NSApplication sharedApplication];
  testing = 1; fixtureMode = YES;
  if(NSScreen.mainScreen){[panel setFrameOrigin:NSMakePoint(-100000,-100000)];constrain();assert(NSContainsRect((panel.screen?:NSScreen.mainScreen).visibleFrame,panel.frame));}
  data.ready=0;render();assert([summary.title isEqual:@"暂不可用"]&&!summary.toolTip&&!panel.visible);
- // Menu bar status item: visible even when hidden, quit-only right-click menu, theme sync, and left-click summon.
+ // Menu bar status item: visible even when hidden, right-click preferences, theme sync, and left-click summon.
  ensureStatusItem();
  assert(statusItem && statusItem.button && statusItem.visible);
- assert(statusQuitMenu && statusQuitMenu.itemArray.count == 1);
- assert([statusQuitMenu.itemArray[0].title isEqualToString:@"退出"] && statusQuitMenu.itemArray[0].tag == 4);
+ NSMenu *menu = [capsuleActions statusMenu];
+ assert(menu.numberOfItems == 4 && menu.itemArray[2].isSeparatorItem);
+ assert([menu.itemArray[0].title isEqual:@"语言"] && menu.itemArray[0].submenu.numberOfItems == 2);
+ assert([menu.itemArray[1].title isEqual:@"主题"] && menu.itemArray[1].submenu.numberOfItems == 6);
+ assert([menu.itemArray.lastObject.title isEqual:@"退出"] && menu.itemArray.lastObject.tag == 4);
+ assert(menu.itemArray[0].submenu.itemArray[0].state == NSControlStateValueOn);
+ [menu.itemArray[0].submenu performActionForItemAtIndex:1];
+ assert(opened == 9 && langId == 1 && !panel.visible);
+ menu = [capsuleActions statusMenu];
+ assert([menu.itemArray[0].title isEqual:@"Language"] && [menu.itemArray[1].title isEqual:@"Theme"]);
+ assert(menu.itemArray[0].submenu.itemArray[1].state == NSControlStateValueOn);
+ assert([menu.itemArray[1].submenu.itemArray[1].title isEqual:@"Paper Bot"]);
+ for (int th = 0; th <= 5; th++) {
+  opened = -1;
+  [menu.itemArray[1].submenu performActionForItemAtIndex:th];
+  assert(opened == 9 && themeId == th && lastStatusTheme == th && !panel.visible);
+  menu = [capsuleActions statusMenu];
+  for (NSMenuItem *option in menu.itemArray[1].submenu.itemArray)
+   assert((option.state == NSControlStateValueOn) == (option.tag == th));
+ }
+ [menu.itemArray[0].submenu performActionForItemAtIndex:0];
+ assert(langId == 0);
  for (int th = 0; th <= 5; th++) {
   PacerCapsuleSetTheme(th);
   assert(lastStatusTheme == th && statusItem.button.image != nil);
+  assert([capsuleActions statusMenu].itemArray[1].submenu.itemArray[th].state == NSControlStateValueOn);
  }
  hidden = YES; render();
  assert(statusItem.visible && !panel.visible);
@@ -229,11 +250,11 @@ int main(void){@autoreleasepool{[NSApplication sharedApplication];
  PacerCapsuleSetLang(1);
  assert(PacerCapsuleLang() == 1);
  assert([summary.title containsString:@"Wk"] && [summary.title containsString:@"left"] && [summary.title containsString:@"queued"]);
- assert([statusQuitMenu.itemArray[0].title isEqualToString:@"Quit"]);
+ assert([[capsuleActions statusMenu].itemArray.lastObject.title isEqualToString:@"Quit"]);
  PacerCapsuleSetLang(0);
  assert(PacerCapsuleLang() == 0);
  assert([summary.title containsString:@"周"] && [summary.title containsString:@"剩余"] && [summary.title containsString:@"待发"]);
- assert([statusQuitMenu.itemArray[0].title isEqualToString:@"退出"]);
+ assert([[capsuleActions statusMenu].itemArray.lastObject.title isEqualToString:@"退出"]);
  checkUnavailable();
  [NSStatusBar.systemStatusBar removeStatusItem:statusItem];
  statusItem = nil;

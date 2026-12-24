@@ -13,9 +13,9 @@ import { Usage } from './Usage';
 import { usageApi } from './ipc';
 import { LivePanel, live, type LiveView } from './LivePanel';
 import { MascotLogo } from './MascotLogo';
-import { ThemeHeaderControl } from './ThemeSwitcher';
-import { initTheme, useTheme } from './themes';
-import { copy, initLocale, useLocale } from './i18n';
+import { AppHeader } from './AppHeader';
+import { initTheme, syncNativeTheme, useTheme } from './themes';
+import { copy, initLocale, syncNativeLocale, useLocale } from './i18n';
 import './style.css';
 
 initTheme();
@@ -25,6 +25,18 @@ function App() {
   const [theme] = useTheme();
   const [locale] = useLocale();
   const t = copy[locale].app;
+  useEffect(() => {
+    const sync = () => {
+      void syncNativeLocale().catch(() => {});
+      void syncNativeTheme().catch(() => {});
+    };
+    // Subscribe before reading so a menu choice during startup is not lost.
+    const subscription = listen('pacer-capsule-changed', sync);
+    void subscription.then(sync, sync);
+    return () => {
+      void subscription.then((off) => off()).catch(() => {});
+    };
+  }, []);
   useEffect(() => {
     const subscription = listen('pacer-live-changed', () => refresh((n) => n + 1));
     return () => {
@@ -222,7 +234,11 @@ function App() {
         reload={() => refresh((n) => n + 1)}
         power={
           idle && (
-            <label className="check-row">
+            <label className="power-row">
+              <span>
+                {t.idleLive}
+                {idle.held ? t.idleHeld : idle.unavailable ? t.idleUnavailable : ''}
+              </span>
               <input
                 type="checkbox"
                 className="switch"
@@ -232,10 +248,6 @@ function App() {
                   run(() => powerApi.set(value));
                 }}
               />
-              <span>
-                {t.idleLive}
-                {idle.held ? t.idleHeld : idle.unavailable ? t.idleUnavailable : ''}
-              </span>
             </label>
           )
         }
@@ -265,36 +277,13 @@ function App() {
     : 0;
   return (
     <main>
-      <header className={`app-header ${theme.peeking ? 'has-peeking-cat' : ''}`}>
-        <div className="brand">
-          <MascotLogo theme={theme.id} size="md" usedPercent={maxUsedPct} />
-          <span>Codex Pacer</span>
-          <span className="brand-sub">{t.demoBadge}</span>
-        </div>
-        <div className="header-actions">
-          <span className={s?.mode === 'Ready' ? 'status-pill connected' : 'status-pill warn'}>
-            {statusText}
-          </span>
-          <ThemeHeaderControl />
-          <button onClick={() => refresh((n) => n + 1)}>
-            <svg
-              viewBox="0 0 24 24"
-              width="13"
-              height="13"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-              <path d="M21 3v6h-6" />
-            </svg>
-            {t.refresh}
-          </button>
-        </div>
-      </header>
+      <AppHeader
+        demo
+        status={statusText}
+        tone={s?.mode === 'Ready' ? 'connected' : 'warn'}
+        usedPercent={maxUsedPct}
+        onRefresh={() => refresh((n) => n + 1)}
+      />
 
       <small className="mt-3">{t.demoHint}</small>
 
@@ -302,7 +291,11 @@ function App() {
         <CapsuleControls />
         {idle && (
           <div className="power-card">
-            <label className="check-row">
+            <label className="power-row">
+              <span>
+                {t.idleDemoPrefix}
+                {idle.unavailable ? t.idleDemoUnavailable : idle.held ? t.idleDemoHeld : t.idleDemoOff}
+              </span>
               <input
                 type="checkbox"
                 className="switch"
@@ -312,10 +305,6 @@ function App() {
                   run(() => powerApi.set(v));
                 }}
               />
-              <span>
-                {t.idleDemoPrefix}
-                {idle.unavailable ? t.idleDemoUnavailable : idle.held ? t.idleDemoHeld : t.idleDemoOff}
-              </span>
             </label>
           </div>
         )}

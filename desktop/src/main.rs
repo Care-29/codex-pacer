@@ -61,7 +61,7 @@ fn finish_panel_check(
     }
     if state.0 {
         println!(
-            "Ordinary panel: native add before mount, hidden, minimized, focus, target, first consent, draft recovery and one-click scheduling = {ok}"
+            "Ordinary panel, bilingual stale quota, retry, identity loss, recovery, focus, target, consent and scheduling = {ok}"
         );
         app.exit(if ok { 0 } else { 2 })
     }

@@ -378,7 +378,10 @@ export function applyThemeDom(id: ThemeId) {
   }
 }
 
+let revision = 0;
+
 export function setActiveTheme(id: ThemeId, syncNative = true) {
+  revision++;
   applyThemeDom(id);
   try {
     localStorage.setItem(STORAGE_KEY, id);
@@ -390,17 +393,16 @@ export function setActiveTheme(id: ThemeId, syncNative = true) {
 }
 
 export function initTheme() {
-  const local = readStoredTheme();
-  applyThemeDom(local);
-  void invoke<string>('capsule_theme')
-    .then((nativeId) => {
-      if (isThemeId(nativeId) && nativeId !== local) {
-        setActiveTheme(nativeId, false);
-      } else {
-        void invoke('set_capsule_theme', { theme: local }).catch(() => {});
-      }
-    })
-    .catch(() => {});
+  applyThemeDom(readStoredTheme());
+}
+
+export async function syncNativeTheme() {
+  const request = ++revision;
+  const value = await invoke<string>('capsule_theme');
+  // A newer panel choice takes priority over an outstanding native read.
+  if (isThemeId(value) && request === revision && value !== document.documentElement.dataset.theme) {
+    setActiveTheme(value, false);
+  }
 }
 
 export function useTheme(): [ThemeSpec, (id: ThemeId) => void] {

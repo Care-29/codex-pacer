@@ -36,7 +36,6 @@ static void configureIdleTimer(void);
 static void scheduleIdleCheck(void);
 static CALayer *actionDivider;
 static NSStatusItem *statusItem;
-static NSMenu *statusQuitMenu;
 static int lastStatusTheme = -1, lastStatusMood = -1;
 static BOOL lastStatusDark = NO;
 static void syncStatusItemIcon(void);
@@ -230,13 +229,10 @@ static void syncLocaleStrings(void) {
             else if (item.tag == 4) item.title = langId == 1 ? @"Quit Pacer…" : @"退出 Pacer…";
         }
     }
-    if (statusQuitMenu && statusQuitMenu.itemArray.count > 0) {
-        statusQuitMenu.itemArray[0].title = langId == 1 ? @"Quit" : @"退出";
-    }
     if (statusItem && statusItem.button) {
         statusItem.button.toolTip = langId == 1
-            ? @"Codex Pacer · Left-click to show, right-click to quit"
-            : @"Codex Pacer · 左键唤回浮窗，右键退出";
+            ? @"Codex Pacer · Left-click to show, right-click for options"
+            : @"Codex Pacer · 左键唤回浮窗，右键打开菜单";
         statusItem.button.accessibilityLabel = langId == 1 ? @"Codex Pacer menu bar icon" : @"Codex Pacer 菜单栏图标";
     }
     if (knob) knob.toolTip = langId == 1 ? @"Drag capsule" : @"拖动浮窗";
@@ -1798,7 +1794,11 @@ static void statusBarLeftClick(void) {
 }
 int PacerCapsulePrefs(void);
 void PacerCapsuleSet(int v);
-@interface PacerCapsuleActions:NSObject @end
+void PacerCapsuleSetTheme(int t);
+void PacerCapsuleSetLang(int l);
+@interface PacerCapsuleActions:NSObject
+-(NSMenu *)statusMenu;
+@end
 static PacerCapsuleActions *capsuleActions;
 @implementation PacerCapsuleActions
 -(void)open:(id)sender{(void)sender;if(expanded){PacerCollapse();return;}navigate(0);}
@@ -1809,13 +1809,48 @@ static PacerCapsuleActions *capsuleActions;
 }
 -(void)fold:(id)sender{(void)sender;if(expanded){PacerCollapse();return;}navigate(0);}
 -(void)menu:(NSMenuItem*)sender{if(sender.tag==8){[self fold:sender];}else if(sender.tag==7){PacerCapsuleSet(PacerCapsulePrefs() ^ 64);navigate(9);}else if(sender.tag==3){hidden=YES;save();PacerCollapse();navigate(9);}else navigate((int)sender.tag);}
+-(void)selectLanguage:(NSMenuItem *)sender {
+    PacerCapsuleSetLang((int)sender.tag);
+    navigate(9);
+}
+-(void)selectTheme:(NSMenuItem *)sender {
+    PacerCapsuleSetTheme((int)sender.tag);
+    navigate(9);
+}
+-(NSMenu *)choices:(NSArray<NSString *> *)names selected:(NSInteger)selected action:(SEL)action {
+    NSMenu *menu = [NSMenu new];
+    for (NSString *name in names) {
+        NSInteger index = menu.numberOfItems;
+        NSMenuItem *item = [menu addItemWithTitle:name action:action keyEquivalent:@""];
+        item.target = self;
+        item.tag = index;
+        item.state = index == selected ? NSControlStateValueOn : NSControlStateValueOff;
+    }
+    return menu;
+}
+// Build on right-click so labels and checkmarks always reflect the current panel preferences.
+-(NSMenu *)statusMenu {
+    NSMenu *menu = [NSMenu new];
+    NSMenuItem *language = [menu addItemWithTitle:langId ? @"Language" : @"语言" action:NULL keyEquivalent:@""];
+    language.submenu = [self choices:@[@"中文", @"English"] selected:langId action:@selector(selectLanguage:)];
+    NSMenuItem *theme = [menu addItemWithTitle:langId ? @"Theme" : @"主题" action:NULL keyEquivalent:@""];
+    NSArray *names = langId
+        ? @[@"Pixel Monster", @"Paper Bot", @"Sage Cat", @"1-Bit Duck", @"Kaomoji CLI", @"Cobalt Ghost"]
+        : @[@"像素小怪兽", @"暖白小机器人", @"探头黑猫", @"1-Bit 像素鸭", @"终端颜文字", @"深空小幽灵"];
+    theme.submenu = [self choices:names selected:themeId action:@selector(selectTheme:)];
+    [menu addItem:NSMenuItem.separatorItem];
+    NSMenuItem *quit = [menu addItemWithTitle:langId ? @"Quit" : @"退出" action:@selector(menu:) keyEquivalent:@""];
+    quit.tag = 4;
+    quit.target = self;
+    return menu;
+}
 -(void)statusBarAction:(id)sender {
     (void)sender;
     NSEvent *ev = NSApp.currentEvent;
     BOOL rightClick = ev && (ev.type == NSEventTypeRightMouseDown || ev.type == NSEventTypeRightMouseUp ||
                              (ev.modifierFlags & NSEventModifierFlagControl));
-    if (rightClick && statusItem && statusItem.button && statusQuitMenu) {
-        statusItem.menu = statusQuitMenu;
+    if (rightClick && statusItem && statusItem.button) {
+        statusItem.menu = [self statusMenu];
         [statusItem.button performClick:nil];
         statusItem.menu = nil;
         return;
@@ -1827,16 +1862,9 @@ static void ensureStatusItem(void) {
     if (statusItem || !capsuleActions) return;
     statusItem = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
     statusItem.visible = YES;
-    statusQuitMenu = [NSMenu new];
-    NSMenuItem *quit = [[NSMenuItem alloc] initWithTitle:@"退出" action:@selector(menu:) keyEquivalent:@""];
-    quit.tag = 4;
-    quit.target = capsuleActions;
-    [statusQuitMenu addItem:quit];
     statusItem.button.target = capsuleActions;
     statusItem.button.action = @selector(statusBarAction:);
     [statusItem.button sendActionOn:NSEventMaskLeftMouseUp | NSEventMaskRightMouseDown];
-    statusItem.button.toolTip = @"Codex Pacer · 左键唤回浮窗，右键退出";
-    statusItem.button.accessibilityLabel = @"Codex Pacer 菜单栏图标";
     syncStatusItemIcon();
     syncLocaleStrings();
 }

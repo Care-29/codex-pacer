@@ -29,6 +29,44 @@ export async function checkPanel(view: LiveView) {
   if (await invoke<boolean>('panel_add_enabled')) throw Error('duplicate_add_enabled');
   find('← 返回主页')!.click();
   await until(() => !!find('＋ 新建定时消息') && !document.querySelector('.compose textarea'));
+  // A refresh message already on screen must follow both language changes.
+  const languages = document.querySelector('.header-actions .theme-pop-wrap + .lang-segments');
+  if (!languages || document.querySelector('#capsule-settings .lang-segments')) throw Error('language_position');
+  const note = () => document.querySelector('.home-pane .heading + [role=status]')?.textContent;
+  const originalView = live.view;
+  const originalRefresh = live.refresh;
+  const issue = () => document.querySelector('.quota-issue')?.textContent;
+  const refresh = document.querySelector<HTMLButtonElement>('.app-header .refresh')!;
+  const homeAdd = () => document.querySelector<HTMLButtonElement>('.home-heading-actions > button.primary')!;
+  try {
+    // Feed the real panel synthetic responses without disrupting the desktop network.
+    live.refresh = async () => {};
+    let status = 'network_error';
+    live.view = async () => ({ ...view, status, stale: true });
+    refresh.click();
+    await until(() => note() === '已请求刷新' && !!issue()?.includes('网络连接失败'));
+    if (!homeAdd().disabled || !issue()?.includes('已暂停发送') || document.querySelectorAll('.balance meter').length !== 2 ||
+        document.querySelector('.balance small')) throw Error('stale_quota');
+    languages.querySelector<HTMLButtonElement>('[lang=en]')!.click();
+    await until(async () => !!find('+ New Message') && (await invoke<string>('capsule_locale')) === 'en');
+    if (!issue()?.includes('Last updated') || note() !== 'Refresh requested') throw Error('refresh_en');
+    status = 'read_timeout';
+    find('Retry now')!.click();
+    await until(() => !!issue()?.includes('timed out'));
+    languages.querySelector<HTMLButtonElement>('[lang=zh-CN]')!.click();
+    await until(async () => !!find('＋ 新建定时消息') && (await invoke<string>('capsule_locale')) === 'zh');
+    if (!issue()?.includes('读取超时') || note() !== '已请求刷新') throw Error('refresh_zh');
+    live.view = async () => ({ ...view, quota: null, threads: [], projects: null, stale: false, status: 'login' });
+    find('立即重试')!.click();
+    await until(() => !!issue()?.includes('登录'));
+    if (!homeAdd().disabled || document.querySelector('.balance')) throw Error('unbound_quota');
+    live.view = originalView;
+    find('立即重试')!.click();
+    await until(() => !issue() && !homeAdd().disabled && document.querySelectorAll('.balance meter').length === 2);
+  } finally {
+    live.view = originalView;
+    live.refresh = originalRefresh;
+  }
   await until(async () => await invoke<boolean>('panel_add_enabled'));
   await invoke('panel_press_add');
   await until(() => !!document.querySelector('.compose textarea'));
@@ -192,16 +230,4 @@ export async function checkPanel(view: LiveView) {
   await waitWindow('panel_check_minimized');
   await invoke('panel_press_add');
   await waitWindow('panel_is_front', 'panel_after_minimize');
-  // Bilingual switch round-trip (zh -> en -> zh) synced with native capsule.
-  find('← 返回主页')!.click();
-  await until(() => !!find('＋ 新建定时消息'));
-  const capSummary = document.querySelector<HTMLElement>('#capsule-settings summary')!;
-  capSummary.click();
-  await until(() => !!find('English'));
-  find('English')!.click();
-  await until(async () => !!find('+ New Message') && (await invoke<string>('capsule_locale')) === 'en');
-  if (document.documentElement.dataset.locale !== 'en') throw Error('locale_dom_en');
-  find('中文')!.click();
-  await until(async () => !!find('＋ 新建定时消息') && (await invoke<string>('capsule_locale')) === 'zh');
-  await until(() => document.documentElement.lang === 'zh-CN');
 }

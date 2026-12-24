@@ -27,7 +27,10 @@ function applyLocaleDom(locale: Locale) {
   }
 }
 
+let revision = 0;
+
 export function setActiveLocale(locale: Locale, syncNative = true) {
+  revision++;
   applyLocaleDom(locale);
   try {
     localStorage.setItem(STORAGE_KEY, locale);
@@ -39,17 +42,16 @@ export function setActiveLocale(locale: Locale, syncNative = true) {
 }
 
 export function initLocale() {
-  const local = readStoredLocale();
-  applyLocaleDom(local);
-  void invoke<string>('capsule_locale')
-    .then((nativeLocale) => {
-      if (isLocale(nativeLocale) && nativeLocale !== local) {
-        setActiveLocale(nativeLocale, false);
-      } else {
-        void invoke('set_capsule_locale', { locale: local }).catch(() => {});
-      }
-    })
-    .catch(() => {});
+  applyLocaleDom(readStoredLocale());
+}
+
+export async function syncNativeLocale() {
+  const request = ++revision;
+  const value = await invoke<string>('capsule_locale');
+  // A newer panel choice takes priority over an outstanding native read.
+  if (isLocale(value) && request === revision && value !== document.documentElement.dataset.locale) {
+    setActiveLocale(value, false);
+  }
 }
 
 export function useLocale(): [Locale, (next: Locale) => void] {
@@ -133,12 +135,24 @@ export const copy = {
       modeMinimal: '极简',
       modeStandard: '标准',
       modeDetailed: '详细 · 含重置倒计时',
+      modeDetailedShort: '详细',
+      dockedShort: '吸附',
+      detachedShort: '固定',
+      hiddenShort: '隐藏',
+      dockInfoToggle: '吸附说明',
       usedRatio: '显示已用比例（规则仍按剩余）',
+      usedTitle: '已用比例',
+      usedHint: '规则仍按剩余',
       detach: '解除吸附，固定在屏幕上',
+      detachTitle: '固定屏幕',
+      detachHint: '解除顶部吸附',
       alwaysTop: 'Codex 隐藏或最小化时也置顶',
+      alwaysTopTitle: '始终置顶',
+      alwaysTopHint: '隐藏时也显示',
       hide: '隐藏浮窗',
       idleMini: '最小化浮窗',
       idleMiniHint: '鼠标移出额度条即缩为双环，外环 5 小时、内环每周，移入即恢复。',
+      idleMiniShortHint: '鼠标移出缩为双环',
       unavailable: '浮窗设置暂不可用',
       saveFailed: '设置未保存',
     },
@@ -189,6 +203,10 @@ export const copy = {
       guardDesc: '当 5 小时或每周剩余额度低于或等于对应的保护阈值时，Pacer 将暂停发送定时消息，待额度恢复后自动继续。已入队的消息和正在执行的任务不受影响。',
       guard5h: '5 小时',
       guardWeek: '每周',
+      guard5hShort: '5h',
+      guardWeekShort: '周',
+      guardDec: (label: string) => `降低 ${label} 保护阈值`,
+      guardInc: (label: string) => `提高 ${label} 保护阈值`,
       guardSave: '保存保护',
       guardSaved: '已保存',
       guardStale: '已保存的保护规则仍保留。额度重新核验后可修改。',
@@ -321,12 +339,24 @@ export const copy = {
       modeMinimal: 'Minimal',
       modeStandard: 'Standard',
       modeDetailed: 'Detailed · Reset countdown',
+      modeDetailedShort: 'Detailed',
+      dockedShort: 'Docked',
+      detachedShort: 'Fixed',
+      hiddenShort: 'Hidden',
+      dockInfoToggle: 'Docking info',
       usedRatio: 'Show used % (rules still use remaining)',
+      usedTitle: 'Used %',
+      usedHint: 'Rules use left',
       detach: 'Detach and float freely',
+      detachTitle: 'Pin screen',
+      detachHint: 'Detach top bar',
       alwaysTop: 'Keep above even when Codex hides or minimizes',
+      alwaysTopTitle: 'Keep on top',
+      alwaysTopHint: 'Even if hidden',
       hide: 'Hide capsule',
       idleMini: 'Minimize capsule',
       idleMiniHint: 'Pointer outside: outer ring 5h, inner ring weekly. Hover to restore immediately.',
+      idleMiniShortHint: 'Shrink on leave',
       unavailable: 'Capsule settings unavailable',
       saveFailed: 'Failed to save settings',
     },
@@ -377,6 +407,10 @@ export const copy = {
       guardDesc: 'When the remaining 5-hour or weekly quota is at or below its corresponding protection threshold, Pacer pauses sending scheduled messages and resumes automatically when quota recovers. Messages already in the queue and tasks currently running are unaffected.',
       guard5h: '5h',
       guardWeek: 'Weekly',
+      guard5hShort: '5h',
+      guardWeekShort: 'Wk',
+      guardDec: (label: string) => `Decrease ${label} guard threshold`,
+      guardInc: (label: string) => `Increase ${label} guard threshold`,
       guardSave: 'Save',
       guardSaved: 'Saved',
       guardStale: 'Saved protection rules are retained. Editing resumes after quota is reverified.',

@@ -45,7 +45,7 @@ export function ThemeHeaderControl() {
       window.removeEventListener('resize', updatePosition);
       window.removeEventListener('scroll', updatePosition, true);
     };
-  }, [open]);
+  }, [open, locale, theme.id]);
 
   useEffect(() => {
     if (!open) return;
@@ -78,7 +78,7 @@ export function ThemeHeaderControl() {
         ref={triggerRef}
         type="button"
         className="theme-trigger"
-        title={t.trigger}
+        title={`${t.trigger} · ${activeLabel.name}`}
         aria-label={t.trigger}
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}

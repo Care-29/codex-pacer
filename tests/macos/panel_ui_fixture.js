@@ -107,9 +107,9 @@ window.runHistoryFixture=async(width,full)=>{
     }
   };
   const home=()=>q('.home-heading-actions > .primary');
-  const guard=()=>qa('.settings-group details').find(d=>d.querySelector('summary')?.textContent.trim()===(fixture.locale==='zh'?'额度保护':'Quota Guard'));
+  const guard=()=>qa('.settings-group details').find(d=>d.querySelector('summary .summary-title')?.textContent.trim()===(fixture.locale==='zh'?'额度保护':'Quota Guard'));
   const guardFields=()=>Array.from(guard().querySelectorAll('input'));
-  const guardSave=()=>guard().querySelector('button');
+  const guardSave=()=>guard().querySelector('button.guard-save');
   const editor=()=>q('.compose textarea');
   const project=()=>q('.compose-grid label:first-child .select-trigger');
   const target=()=>q('.compose-grid label:nth-child(2) .select-trigger');
@@ -159,10 +159,13 @@ window.runHistoryFixture=async(width,full)=>{
   if(!(fixture.prefs&4)){fixture.prefs=4;emit('pacer-capsule-changed');await sleep(120);}
   if(!(fixture.prefs&64)){const b=qa('#capsule-settings input[type=checkbox]')[1];b.click();await wait(()=>!!(fixture.prefs&64),'second setting persisted');}
   check((fixture.prefs&68)===68,'both capsule settings kept');
-  const mini=qa('#capsule-settings input[type=checkbox]')[4];
+  const mini=q('#capsule-settings input[data-pref="idleMini"]');
   check(!mini.checked&&mini.closest('label').textContent.includes('最小化浮窗'),'idle option off by default and separate from hide');
   check(mini.closest('label').textContent.includes('鼠标移出')&&!mini.closest('label').textContent.includes('3 秒'),'mini copy says immediate pointer exit, no delay');
-  check(qa('#capsule-settings p')[0].textContent.includes('仅通过下方开关或右键菜单'),'attachment copy requires explicit change');
+  const dockToggle=q('#capsule-settings .capsule-info-toggle');
+  if(dockToggle&&!q('#capsule-dock-note'))dockToggle.click();
+  await wait(()=>!!q('#capsule-dock-note'),'docking note expanded');
+  check(q('#capsule-dock-note').textContent.includes('仅通过下方开关或右键菜单'),'attachment copy requires explicit change');
   await wait(()=>!mini.disabled,'idle mini control ready after detach write');
   mini.click();await wait(()=>!!(fixture.prefs&128)&&mini.checked&&!mini.disabled,'idle mini enabled');
   check((fixture.prefs&68)===68&&!(fixture.prefs&16),'idle option does not overwrite existing settings or hide');

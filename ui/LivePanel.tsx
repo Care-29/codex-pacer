@@ -7,8 +7,7 @@ import { HistoryIcon, HistoryPanel, historyLabel } from './HistoryPanel';
 import { Select } from './Select';
 import { DateTimePicker } from './DateTimePicker';
 import { QuotaBar } from './QuotaBar';
-import { MascotLogo } from './MascotLogo';
-import { ThemeHeaderControl } from './ThemeSwitcher';
+import { AppHeader } from './AppHeader';
 import { useTheme, type ThemeSpec } from './themes';
 import { copy, formatTime, useLocale, type Locale } from './i18n';
 import { threadDirectory, type Project, type Thread } from './threadDirectory';
@@ -117,6 +116,13 @@ function Limits({ v, epoch, done, locale, readOnly }: { v: LiveView; epoch: stri
     W(String(level('Week')));
   }, [v.revision]);
   const valid = [five, week].every((raw) => /^\d{1,3}$/.test(raw) && Number(raw) <= 100);
+  const bump = (current: string, setter: (value: string) => void, delta: number) => {
+    if (saving || readOnly) return;
+    const base = /^\d{1,3}$/.test(current) ? Number(current) : 0;
+    const next = Math.max(0, Math.min(100, base + delta));
+    setter(String(next));
+    M(null);
+  };
   const save = async () => {
     if (readOnly || !valid || saveLock.current) return;
     saveLock.current = true;
@@ -133,24 +139,92 @@ function Limits({ v, epoch, done, locale, readOnly }: { v: LiveView; epoch: stri
       setSaving(false);
     }
   };
+  const summaryFive = level('FiveHours');
+  const summaryWeek = level('Week');
   return (
-    <details>
-      <summary>{t.guardSummary}</summary>
-      <p>{t.guardDesc}</p>
-      <div className="row">
-        <label className="inline-field">
-          {t.guard5h}{' '}
-          <input type="number" min="0" max="100" step="1" disabled={saving || readOnly} value={readOnly ? String(level('FiveHours')) : five} onChange={(e) => { F(e.target.value); M(null); }} />%
-        </label>
-        <label className="inline-field">
-          {t.guardWeek}{' '}
-          <input type="number" min="0" max="100" step="1" disabled={saving || readOnly} value={readOnly ? String(level('Week')) : week} onChange={(e) => { W(e.target.value); M(null); }} />%
-        </label>
-        <button type="button" disabled={readOnly || !valid || saving} onClick={() => void save()}>
-          {saving ? t.saving : t.guardSave}
-        </button>
+    <details className="settings-section guard-settings">
+      <summary>
+        <span className="summary-title">{t.guardSummary}</span>
+        <span className="summary-meta">{`${t.guard5hShort} ≤${summaryFive}% · ${t.guardWeekShort} ≤${summaryWeek}%`}</span>
+      </summary>
+      <div className="guard-body">
+        <p className="guard-desc">{t.guardDesc}</p>
+        <div className="guard-controls">
+          <div className="guard-fields">
+            <label className="guard-field">
+              <span>{t.guard5hShort}</span>
+              <span className="guard-stepper">
+                <button
+                  type="button"
+                  aria-label={t.guardDec(t.guard5h)}
+                  disabled={saving || readOnly}
+                  onClick={() => bump(five, F, -5)}
+                >
+                  −
+                </button>
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="1"
+                  disabled={saving || readOnly}
+                  value={readOnly ? String(summaryFive) : five}
+                  onChange={(e) => { F(e.target.value); M(null); }}
+                />
+                <button
+                  type="button"
+                  aria-label={t.guardInc(t.guard5h)}
+                  disabled={saving || readOnly}
+                  onClick={() => bump(five, F, 5)}
+                >
+                  +
+                </button>
+              </span>
+              <span className="guard-unit">%</span>
+            </label>
+            <label className="guard-field">
+              <span>{t.guardWeekShort}</span>
+              <span className="guard-stepper">
+                <button
+                  type="button"
+                  aria-label={t.guardDec(t.guardWeek)}
+                  disabled={saving || readOnly}
+                  onClick={() => bump(week, W, -5)}
+                >
+                  −
+                </button>
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="1"
+                  disabled={saving || readOnly}
+                  value={readOnly ? String(summaryWeek) : week}
+                  onChange={(e) => { W(e.target.value); M(null); }}
+                />
+                <button
+                  type="button"
+                  aria-label={t.guardInc(t.guardWeek)}
+                  disabled={saving || readOnly}
+                  onClick={() => bump(week, W, 5)}
+                >
+                  +
+                </button>
+              </span>
+              <span className="guard-unit">%</span>
+            </label>
+          </div>
+          <button
+            type="button"
+            className="guard-save"
+            disabled={readOnly || !valid || saving}
+            onClick={() => void save()}
+          >
+            {saving ? t.saving : t.guardSave}
+          </button>
+        </div>
+        {readOnly ? <small role="status">{t.guardStale}</small> : (!valid || msg) && <small role="status">{t[!valid ? 'guardError' : msg!]}</small>}
       </div>
-      {readOnly ? <small role="status">{t.guardStale}</small> : (!valid || msg) && <small role="status">{t[!valid ? 'guardError' : msg!]}</small>}
     </details>
   );
 }
@@ -171,7 +245,6 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
   const [theme] = useTheme();
   const [locale] = useLocale();
   const t = copy[locale].live;
-  const appText = copy[locale].app;
   const [showHistory, setShowHistory] = useState(false);
   const [draft, D] = useState<Draft | null>(null),
     [acknowledged, acknowledge] = useState(false),
@@ -503,39 +576,13 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
 
   return (
     <main className={draft ? 'live editing' : 'live'}>
-      <header className={`app-header ${theme.peeking ? 'has-peeking-cat' : ''}`}>
-        <div className="brand">
-          <MascotLogo theme={theme.id} size="md" usedPercent={maxUsedPct} />
-          <span>Codex Pacer</span>
-        </div>
-        <div className="header-actions">
-          <span className={ready ? 'status-pill connected' : s.mode === 'Standby' ? 'status-pill' : 'status-pill warn'}>
-            {status}
-          </span>
-          <ThemeHeaderControl />
-          <button
-            className="refresh"
-            disabled={busy || s.mode === 'Standby'}
-            onClick={retry}
-          >
-            <svg
-              viewBox="0 0 24 24"
-              width="13"
-              height="13"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-              <path d="M21 3v6h-6" />
-            </svg>
-            {appText.refresh}
-          </button>
-        </div>
-      </header>
+      <AppHeader
+        status={status}
+        tone={ready ? 'connected' : s.mode === 'Standby' ? '' : 'warn'}
+        usedPercent={maxUsedPct}
+        refreshDisabled={busy || s.mode === 'Standby'}
+        onRefresh={retry}
+      />
       {issue && (
         <div className="hint quota-issue" role="status">
           <div>
