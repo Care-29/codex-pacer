@@ -161,10 +161,12 @@ window.runHistoryFixture=async(width,full)=>{
   check((fixture.prefs&68)===68,'both capsule settings kept');
   const mini=qa('#capsule-settings input[type=checkbox]')[4];
   check(!mini.checked&&mini.closest('label').textContent.includes('最小化浮窗'),'idle option off by default and separate from hide');
-  mini.click();await wait(()=>!!(fixture.prefs&128),'idle mini enabled');
+  await wait(()=>!mini.disabled,'idle mini control ready after detach write');
+  mini.click();await wait(()=>!!(fixture.prefs&128)&&mini.checked&&!mini.disabled,'idle mini enabled');
   check((fixture.prefs&68)===68&&!(fixture.prefs&16),'idle option does not overwrite existing settings or hide');
-  mini.click();await wait(()=>!(fixture.prefs&128),'idle mini disabled');
+  mini.click();await wait(()=>!(fixture.prefs&128)&&!mini.checked&&!mini.disabled,'idle mini disabled');
   check((fixture.prefs&68)===68,'disabling idle mini retains detach and quota basis');
+  geometry('capsule options');
   cap.open=false;
   click(home());await wait(()=>visible(editor()),'ordinary composer');
   await wait(()=>!q('.compose-pane.is-entering'),'composer transition complete');geometry('composer');
