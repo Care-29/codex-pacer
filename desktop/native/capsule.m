@@ -558,8 +558,8 @@ static void renderCurrent(void) {
     styleSymbol(plus, @"plus", 13.0, NSFontWeightMedium, (editingCompose && expanded) ? themeMuted() : themeInk());
     styleSymbol(foldButton, foldSym, 11.5, NSFontWeightSemibold, themeMuted());
     followItem.title = langId == 1
-        ? (anchor.edge ? @"Detach" : @"Dock to Codex")
-        : (anchor.edge ? @"解除吸附" : @"吸附到 Codex 顶部");
+        ? (anchor.edge ? @"Detach" : @"Resume following (in place)")
+        : (anchor.edge ? @"解除吸附" : @"恢复吸附（原位）");
     foldItem.title = foldButton.toolTip;
     if (detailed) updateResetDetail((long long)NSDate.date.timeIntervalSince1970);
 
@@ -877,10 +877,18 @@ static NSDictionary *capsulePreferences(void) {
 static void save(void) {
     if (!ephemeral) [NSUserDefaults.standardUserDefaults setObject:capsulePreferences() forKey:domain];
 }
+// Change only the relation to an observable host, never the current screen
+// position. A missing host defers the relation until it is observed again.
+static void rebaseFollowAnchor(NSRect bar) {
+    if (!anchor.edge) return;
+    NSRect host = data.ready ? usableHost(targetFrame) : NSZeroRect;
+    pendingDockRebase = NSIsEmptyRect(host);
+    if (!pendingDockRebase) anchor = anchorForBar(host, bar, anchor.edge);
+}
 // A preference change is anchored to the window the user is looking at.
-// When the dimensions change, preserve the left edge and the bar's top
-// (bottom for an upward-expanding panel). Only a screen constraint may move
-// that anchor. Explicit reattachment still docks at the requested edge.
+// Preserve the left edge and the bar's top (bottom for an upward-expanding
+// panel), in BOTH directions of the attachment switch. Only screen fitting
+// may move that anchor. A followed panel retains the newly saved offset.
 static void renderPreferences(NSRect before, BOOL preservePosition) {
     readHostFrame();
     if (preservePosition && !dragging && !liveResizing) {
@@ -888,15 +896,13 @@ static void renderPreferences(NSRect before, BOOL preservePosition) {
         NSRect bar = expanded ? barAtDrop(before) : NSMakeRect(NSMinX(before),
             (anchor.edge == 3 || (idleMinimized && idleMiniUp)) ? NSMinY(before) : NSMaxY(before) - size.height, size.width, size.height);
         if (expanded || idleMinimized) restingFrame = bar;
-        NSRect host = data.ready ? usableHost(targetFrame) : NSZeroRect;
-        if (anchor.edge && !NSIsEmptyRect(host)) anchor = anchorForBar(host, bar, anchor.edge);
+        rebaseFollowAnchor(bar);
     }
     renderCurrent();
     if (preservePosition && !dragging && !liveResizing) {
         NSRect bar = expanded ? barAtDrop(panel.frame) : idleMinimized ? restingFrame : panel.frame;
         if (expanded || idleMinimized) restingFrame = bar;
-        NSRect host = data.ready ? usableHost(targetFrame) : NSZeroRect;
-        if (anchor.edge && !NSIsEmptyRect(host)) anchor = anchorForBar(host, bar, anchor.edge);
+        rebaseFollowAnchor(bar);
     }
     save();
 }
@@ -1911,12 +1917,21 @@ void PacerCapsuleSet(int v) {
     if (idleMiniEnabled != nextIdle) {idleMiniEnabled=nextIdle;idleHoverGrace=NSZeroRect;configureIdleTimer();}
     NSRect before = idleMinimized ? restingFrame : panel.frame;
     BOOL detach = (v & 64) != 0, reattach = !detach && !anchor.edge;
-    BOOL preserve = (detach && anchor.edge) || (mode != (v & 3)) || dragSettling;
+    BOOL preserve = (detach && anchor.edge) || reattach || (mode != (v & 3)) || dragSettling;
     if (preserve) stopDragSnapTimer();
     mode=v&3;used=(v&4)!=0;top=(v&8)!=0;hidden=(v&16)!=0;
     if(detach) { anchor=(PacerAnchor){0,.5,0,0}; pendingDockRebase=NO; }
-    else if(reattach) { anchor=(PacerAnchor){1,.5,0,0}; pendingDockRebase=NO; }
-    renderPreferences(before, preserve && !reattach);
+    else if(reattach) {
+        // Select a vertical reference, not a new screen destination. The
+        // existing frame (including a freeform horizontal/vertical offset)
+        // determines its own attachment; an absent host is rebased later.
+        NSRect host = data.ready ? usableHost(targetFrame) : NSZeroRect;
+        NSRect screen = (panel.screen ?: NSScreen.mainScreen).visibleFrame;
+        BOOL up = expanded ? expandedUp : idleMinimized ? idleMiniUp : shouldExpandUp(before, host, screen);
+        anchor=(PacerAnchor){up?3:1,.5,0,0};
+        pendingDockRebase=YES;
+    }
+    renderPreferences(before, preserve);
     scheduleIdleCheck();
 }
 int PacerCapsuleTheme(void){if(!NSThread.isMainThread){__block int n;dispatch_sync(dispatch_get_main_queue(),^{n=PacerCapsuleTheme();});return n;}return themeId;}

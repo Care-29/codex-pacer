@@ -127,7 +127,7 @@ export const copy = {
     },
     capsule: {
       summary: '额度浮窗',
-      desc: '默认吸附在 Codex 顶部。其他窗口可以遮住浮窗。切回 Codex 时，面板自动收起为额度条。拖动只调整位置；跟随时靠近上下边缘可吸附，解除吸附后固定在屏幕上。仅通过下方开关或右键菜单切换吸附状态。',
+      desc: '默认吸附在 Codex 顶部。其他窗口可以遮住浮窗。切回 Codex 时，面板自动收起为额度条。拖动只调整位置；跟随时靠近上下边缘可吸附，解除吸附后固定在屏幕上。仅通过下方开关或右键菜单切换吸附状态。切换时保持当前位置。',
       language: '界面语言',
       modeLabel: '显示模式',
       modeMinimal: '极简',
@@ -315,7 +315,7 @@ export const copy = {
     },
     capsule: {
       summary: 'Floating Capsule',
-      desc: 'Docks to the top of Codex by default. Other windows can cover it. Switching back to Codex folds the panel. Dragging only moves the capsule. While following Codex, it snaps near the top or bottom edge; when detached, it stays fixed on screen. Change attachment only with the switch or context menu.',
+      desc: 'Docks to the top of Codex by default. Other windows can cover it. Switching back to Codex folds the panel. Dragging only moves the capsule. While following Codex, it snaps near the top or bottom edge; when detached, it stays fixed on screen. Change attachment only with the switch or context menu. Both directions keep the current position.',
       language: 'Language',
       modeLabel: 'Display mode',
       modeMinimal: 'Minimal',

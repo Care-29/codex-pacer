@@ -65,6 +65,21 @@ int main(void) {
             render();
             expectFrame(before);
             expectPersistedBar(up);
+            // Reattach from the current actual EXPANDED frame (top or bottom),
+            // including a moved host and custom width. Both switch directions
+            // and both entry points must preserve every frame coordinate.
+            for (int pass=0;pass<3;pass++) {
+                if(pass%2) [followItem.target menu:followItem];
+                else PacerCapsuleSet(PacerCapsulePrefs() & ~64);
+                assert(anchor.edge && !(PacerCapsulePrefs()&64));
+                expectFrame(before); expectPersistedBar(up);
+                trackFrame(NSOffsetRect(host,13,up?8:-8));
+                expectFrame(NSOffsetRect(before,13,up?8:-8));
+                trackFrame(host);expectFrame(before);
+                if(pass%2) [followItem.target menu:followItem];
+                else PacerCapsuleSet(PacerCapsulePrefs() | 64);
+                assert(!anchor.edge&&(PacerCapsulePrefs()&64));expectFrame(before);
+            }
             // Non-geometry settings must preserve all four coordinates.
             for (int bit=4; bit<=16; bit*=2) {
                 PacerCapsuleSet(PacerCapsulePrefs() ^ bit);
@@ -91,12 +106,15 @@ int main(void) {
             PacerCollapse(); expectFrame(bar);
             expandFixture();
             PacerCollapse(); expectFrame(bar);
-            // Explicit reattachment remains deliberate; the relayed host
-            // movement must still be followed, not pinned globally.
+            // Reattachment from a folded freeform placement is also in-place.
+            // Subsequent host movement must still be followed.
+            NSRect beforeAttach=panel.frame;
             PacerCapsuleSet(PacerCapsulePrefs() & ~64);
-            assert(anchor.edge==1 && anchor.ratio==.5);
+            expectFrame(beforeAttach);
+            assert(anchor.edge);
             expectFrame(docked(usableHost(targetFrame),panel.frame.size,anchor));
-            PacerCapsuleSet(PacerCapsulePrefs() | 64);
+            expectPersistedBar(up);
+            PacerCapsuleSet(PacerCapsulePrefs() | 64); expectFrame(beforeAttach);
             assert(!anchor.edge);
         }
         // With a narrow host an enlarging docked bar may protrude from the
@@ -132,6 +150,52 @@ int main(void) {
         NSRect fitted=NSMakeRect(NSMaxX(screen)-416,NSMinY(edgeBar),416,40);
         expectFrame(fitted);
         PacerCapsuleSet(64); expectAnchor(fitted,NO); expectPersistedBar(NO);
+        // A fixed window anywhere on the screen, including at edges outside
+        // the host's bounds, must attach in place and subsequently follow deltas.
+        PacerCapsuleSet(64|1); PacerCapsuleSetTheme(0); trackFrame(host);
+        NSRect placements[]={
+            NSMakeRect(NSMinX(screen),NSMidY(screen)+90,416,40),
+            NSMakeRect(NSMaxX(screen)-416,NSMidY(screen)-90,416,40),
+            NSMakeRect(NSMidX(screen)-190,NSMaxY(screen)-40,416,40),
+            NSMakeRect(NSMidX(screen)-220,NSMinY(screen),416,40),
+            NSMakeRect(NSMinX(screen)+37,NSMinY(screen)+83,416,40)
+        };
+        for(size_t i=0;i<sizeof(placements)/sizeof(placements[0]);i++) {
+            NSRect fixed=placements[i];[panel setFrame:fixed display:NO];renderCurrent();expectFrame(fixed);
+            for(int pass=0;pass<3;pass++) {
+                PacerCapsuleSet(PacerCapsulePrefs()&~64);expectFrame(fixed);expectPersistedBar(NO);
+                renderCurrent();expectFrame(fixed);
+                NSPoint delta=NSMakePoint(NSMidX(fixed)>NSMidX(screen)?-13:13,NSMidY(fixed)>NSMidY(screen)?-11:11);
+                trackFrame(NSOffsetRect(host,delta.x,delta.y));expectFrame(NSOffsetRect(fixed,delta.x,delta.y));
+                trackFrame(host);expectFrame(fixed);
+                PacerCapsuleSet(PacerCapsulePrefs()|64);expectFrame(fixed);assert(!anchor.edge);
+            }
+        }
+        // Repeat on each actual display available to this fixture, with a
+        // synthetic host kept on the original display. No real user window is read.
+        NSUInteger displayCount=0;
+        for(NSScreen *display in NSScreen.screens) {
+            NSRect displayFrame=display.visibleFrame;
+            if(NSWidth(displayFrame)<480||NSHeight(displayFrame)<140)continue;
+            NSRect fixed=NSMakeRect(NSMinX(displayFrame)+23,NSMidY(displayFrame),416,40);
+            [panel setFrame:fixed display:NO];renderCurrent();expectFrame(fixed);
+            [followItem.target menu:followItem];expectFrame(fixed);expectPersistedBar(NO);
+            trackFrame(NSOffsetRect(host,10,-7));expectFrame(NSOffsetRect(fixed,10,-7));
+            trackFrame(host);expectFrame(fixed);
+            [followItem.target menu:followItem];expectFrame(fixed);displayCount++;
+        }
+        // Attaching without any observable host defers the relative anchor,
+        // saves the exact fallback, and establishes it on host return.
+        trackFrame(NSZeroRect);
+        NSRect deferred=panel.frame;
+        PacerCapsuleSet(PacerCapsulePrefs()&~64);
+        assert(anchor.edge&&pendingDockRebase&&[capsulePreferences()[@"pendingDockRebase"] boolValue]);expectFrame(deferred);
+        trackFrame(host);assert(!pendingDockRebase);expectFrame(deferred);expectPersistedBar(NO);
+        trackFrame(NSOffsetRect(host,10,-8));
+        NSRect monitor=(panel.screen?:NSScreen.mainScreen).visibleFrame;
+        expectFrame(constrainFrame(NSOffsetRect(deferred,10,-8),monitor));
+        PacerCapsuleSet(PacerCapsulePrefs()|64);assert(!pendingDockRebase);
+        printf("Actual fixture display placements verified: %lu\n", (unsigned long)displayCount);
         // Arbitrary AppKit point coordinates also support displays above or
         // to the left of the primary, fractional points, and zero travel.
         NSRect other=NSMakeRect(-1700,800,640,520);

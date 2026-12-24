@@ -123,7 +123,7 @@ int main(void){@autoreleasepool{[NSApplication sharedApplication];
  assert(nearestEdge(host,NSOffsetRect(edgeBar,-45,0)).edge == 0);
  assert(nearestEdge(host,NSOffsetRect(edgeBar,490,0)).edge == 0);
  [foldButton performClick:nil];assert(opened==0&&!summary.hidden&&panel.frame.size.height==40);
- PacerCapsuleSet(65);assert(!anchor.edge);PacerCapsuleSet(1);assert(anchor.edge==1&&anchor.ratio==.5);
+ PacerCapsuleSet(65);assert(!anchor.edge); NSRect fixedBar=panel.frame; PacerCapsuleSet(1);assert(anchor.edge&&NSEqualRects(panel.frame,fixedBar));
  // Isolated delivery; do not post a real workspace or lock event.
  NSNotificationCenter *fixture=[NSNotificationCenter new];observeWorkspace(fixture);
  [fixture postNotificationName:NSWorkspaceSessionDidResignActiveNotification object:nil];

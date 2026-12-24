@@ -383,8 +383,9 @@ int main(void) {
         [host setFrame:base display:YES];
         trackFrame(host.frame);
         assert(NSEqualPoints(panel.frame.origin,movedUpOrigin));
+        NSRect fixedBeforeFollow=panel.frame;
         [followItem.target menu:followItem];
-        assert(anchor.edge==1 && anchor.ratio==.5);
+        assert(anchor.edge && !(PacerCapsulePrefs()&64) && NSEqualRects(panel.frame,fixedBeforeFollow));
         checkDock(host);
         click(foldButton);
         assert(expanded);
@@ -405,8 +406,9 @@ int main(void) {
         render();
         assert(NSEqualRects(beforeDetach, panel.frame));
         click(foldButton);
+        NSRect beforeFollow=panel.frame;
         PacerCapsuleSet(PacerCapsulePrefs() & ~64);
-        assert(anchor.edge==1);
+        assert(anchor.edge && NSEqualRects(panel.frame,beforeFollow));
         checkDock(host);
         trackFrame(NSScreen.mainScreen.frame);
         assert(NSContainsRect(visible,panel.frame));

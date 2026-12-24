@@ -70,6 +70,12 @@ int main(void){@autoreleasepool{
     PacerCapsuleSet(PacerCapsulePrefs()|64);assert(!anchor.edge&&idleMinimized);
     NSRect detached=panel.frame, detachedFull=restingFrame;
     trackFrame(host);assertFrame(detached);
+    // Reattach directly while minimized. Both the ring and its invisible
+    // full-bar baseline must remain unchanged, then follow the host delta.
+    [followItem.target menu:followItem];assert(anchor.edge&&idleMinimized);assertFrame(detached);assert(NSEqualRects(detachedFull,restingFrame));
+    trackFrame(NSOffsetRect(host,12,-9));assertFrame(NSOffsetRect(detached,12,-9));
+    trackFrame(host);assertFrame(detached);
+    PacerCapsuleSet(PacerCapsulePrefs()|64);assertFrame(detached);assert(NSEqualRects(detachedFull,restingFrame));
     PacerCapsuleSet(PacerCapsulePrefs()&~128);assert(!idleMinimized&&!idleMiniEnabled&&miniView.hidden);assertFrame(detachedFull);
     PacerCapsuleSet(PacerCapsulePrefs()|128);idleTick(YES,NO,NO);testMini();
     [miniView accessibilityPerformPress];assert(!idleMinimized);assertFrame(detachedFull);
