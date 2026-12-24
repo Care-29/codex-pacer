@@ -3,6 +3,8 @@
 
 v0.1.0 is an early preview for Apple Silicon macOS, locally verified on macOS 26.6.2; other systems and comprehensive real-account delivery are not verified. It is ad-hoc signed and not Apple notarized. Pacer schedules by chosen time or delay, not by the actual quota reset event. Native queue receipt does not prove model execution or completion. All preview media uses synthetic data; no live sends are shown.
 
+Current main source prefers scoped App Server thread/list metadata for locally verified conversation IDs, retaining read-only SQLite for identity/ownership and project/sidebar compatibility. Experimental project/list has no authoritative desktop project mapping yet. The published v0.1.0 DMG uses the previous local-index-first directory. Native thread/queue/add remains experimental.
+
 ## Website
 - [中文网站与使用指南](https://care-29.github.io/codex-pacer/)
 - [English website and guide](https://care-29.github.io/codex-pacer/en/)
