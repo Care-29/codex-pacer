@@ -88,6 +88,7 @@ export function ThemeHeaderControl() {
           <i style={{ background: theme.swatch[1] }} />
         </span>
         <span className="theme-trigger-name">{activeLabel.name}</span>
+        <span className="theme-trigger-compact">{t.compactLabel}</span>
       </button>
       {open &&
         pos &&

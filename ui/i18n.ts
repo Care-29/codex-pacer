@@ -120,6 +120,7 @@ export const copy = {
     },
     theme: {
       trigger: '切换界面主题',
+      compactLabel: '主题',
       menuLabel: '选择界面主题',
       title: '界面主题',
       synced: '浮窗与面板同步',
@@ -289,6 +290,7 @@ export const copy = {
     },
     theme: {
       trigger: 'Switch theme',
+      compactLabel: 'Theme',
       menuLabel: 'Choose theme',
       title: 'Appearance',
       synced: 'Synced with capsule',

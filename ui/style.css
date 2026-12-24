@@ -2271,6 +2271,23 @@ details p {
   text-overflow: ellipsis;
 }
 
+.theme-trigger-compact {
+  display: none;
+}
+
+@media (max-width: 405px) {
+  .theme-trigger .theme-dots,
+  .theme-trigger .theme-trigger-name {
+    display: none;
+  }
+
+  .theme-trigger-compact {
+    display: inline;
+    flex: none;
+    white-space: nowrap;
+  }
+}
+
 .theme-popover {
   position: fixed;
   z-index: 9998;
