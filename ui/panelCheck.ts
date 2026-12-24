@@ -192,4 +192,16 @@ export async function checkPanel(view: LiveView) {
   await waitWindow('panel_check_minimized');
   await invoke('panel_press_add');
   await waitWindow('panel_is_front', 'panel_after_minimize');
+  // Bilingual switch round-trip (zh -> en -> zh) synced with native capsule.
+  find('← 返回主页')!.click();
+  await until(() => !!find('＋ 新建定时消息'));
+  const capSummary = document.querySelector<HTMLElement>('#capsule-settings summary')!;
+  capSummary.click();
+  await until(() => !!find('English'));
+  find('English')!.click();
+  await until(async () => !!find('+ New Message') && (await invoke<string>('capsule_locale')) === 'en');
+  if (document.documentElement.dataset.locale !== 'en') throw Error('locale_dom_en');
+  find('中文')!.click();
+  await until(async () => !!find('＋ 新建定时消息') && (await invoke<string>('capsule_locale')) === 'zh');
+  await until(() => document.documentElement.lang === 'zh-CN');
 }

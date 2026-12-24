@@ -32,6 +32,8 @@ extern "C" {
     fn PacerCapsuleSet(v: i32);
     fn PacerCapsuleTheme() -> i32;
     fn PacerCapsuleSetTheme(v: i32);
+    fn PacerCapsuleLang() -> i32;
+    fn PacerCapsuleSetLang(v: i32);
     fn PacerPresentMain();
     fn PacerCollapse();
     fn PacerCheckClickAdd() -> i32;
@@ -186,6 +188,24 @@ pub fn capsule_theme() -> String {
 pub fn set_capsule_theme(theme: String) -> Result<(), &'static str> {
     let id = theme_id(&theme).ok_or("invalid_theme")?;
     unsafe { PacerCapsuleSetTheme(id) };
+    Ok(())
+}
+#[tauri::command]
+pub fn capsule_locale() -> String {
+    if unsafe { PacerCapsuleLang() } == 1 {
+        "en".to_string()
+    } else {
+        "zh".to_string()
+    }
+}
+#[tauri::command]
+pub fn set_capsule_locale(locale: String) -> Result<(), &'static str> {
+    let id = match locale.as_str() {
+        "zh" => 0,
+        "en" => 1,
+        _ => return Err("invalid_locale"),
+    };
+    unsafe { PacerCapsuleSetLang(id) };
     Ok(())
 }
 #[tauri::command]

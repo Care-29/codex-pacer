@@ -25,7 +25,8 @@ static NSRect lastStableHostFrame, pendingMorphFrame, fadeTargetFrame;
 static NSInteger lastStableHostWid, pendingMorphWid;
 static int morphTicks;
 static CGFloat customWidth = 0, customEditorHeight = 548, animTargetEditorW = 416, animTargetEditorH = 548;
-static int mode=1, themeId=0; // themes: 0=pixel-monster, 1=paper-bot, 2=sage-cat, 3=retro-duck, 4=terminal-kaomoji, 5=cobalt-ghost
+static int mode=1, themeId=0, langId=0; // themes: 0..5, lang: 0=zh, 1=en
+static NSMenu *capsuleMenu;
 static NSString *domain;
 static PacerGauge data;
 static void (*navigate)(int);
@@ -144,9 +145,26 @@ static void styleSymbol(NSButton *btn, NSString *symbolName, CGFloat pt, NSFontW
     applyButtonTint(btn, tint);
 }
 static NSString *stamp(long long n) {
-    return n>0 ? [NSDateFormatter localizedStringFromDate:[NSDate dateWithTimeIntervalSince1970:n] dateStyle:NSDateFormatterShortStyle timeStyle:NSDateFormatterShortStyle] : @"暂不可用";
+    if (n <= 0) return langId == 1 ? @"Unavailable" : @"暂不可用";
+    NSDateFormatter *df = [NSDateFormatter new];
+    df.locale = [NSLocale localeWithLocaleIdentifier:(langId == 1 ? @"en_US" : @"zh_CN")];
+    df.dateStyle = NSDateFormatterShortStyle;
+    df.timeStyle = NSDateFormatterShortStyle;
+    return [df stringFromDate:[NSDate dateWithTimeIntervalSince1970:n]];
 }
 static NSString *resetCountdown(long long reset, long long now) {
+    if (langId == 1) {
+        if (reset <= 0) return @"unavailable";
+        if (reset <= now) return @"pending";
+        long long seconds = reset - now;
+        if (seconds < 60) return @"<1m";
+        long long days = seconds / 86400, hours = seconds / 3600 % 24, minutes = seconds / 60 % 60;
+        NSMutableString *text = [NSMutableString string];
+        if (days) [text appendFormat:@"%lldd", days];
+        if (hours) [text appendFormat:@"%@%lldh", text.length ? @" " : @"", hours];
+        if (!days && minutes) [text appendFormat:@"%@%lldm", text.length ? @" " : @"", minutes];
+        return text;
+    }
     if (reset <= 0) return @"暂不可用";
     if (reset <= now) return @"待刷新";
     long long seconds = reset - now;
@@ -162,15 +180,42 @@ static NSString *resetCountdown(long long reset, long long now) {
 static long long detailUpdatedAt;
 static void updateResetDetail(long long now) {
     detailUpdatedAt = now;
-    NSString *line = [NSString stringWithFormat:@"5小时限额 %@  ·  每周限额 %@",
-                      resetCountdown(data.freset, now), resetCountdown(data.wreset, now)];
+    NSString *line = langId == 1
+        ? [NSString stringWithFormat:@"5h resets in %@  ·  Weekly resets in %@",
+           resetCountdown(data.freset, now), resetCountdown(data.wreset, now)]
+        : [NSString stringWithFormat:@"5小时限额 %@  ·  每周限额 %@",
+           resetCountdown(data.freset, now), resetCountdown(data.wreset, now)];
     if (![detail.stringValue isEqualToString:line]) detail.stringValue = line;
 }
 static NSString *percent(double n) {
-    if(!isfinite(n)||n<0||n>100)return @"暂不可用";
+    if(!isfinite(n)||n<0||n>100)return langId == 1 ? @"N/A" : @"暂不可用";
     return [NSString stringWithFormat:@"%.0f%%",used?100-n:n];
 }
-static NSString *level(double n) {return !isfinite(n)||n<0?@"未知":n==0?@"耗尽":n<=10?@"危险":n<=20?@"偏低":n<=40?@"中等":@"正常";}
+static NSString *level(double n) {
+    if (langId == 1) return !isfinite(n)||n<0?@"Unknown":n==0?@"Empty":n<=10?@"Crit":n<=20?@"Low":n<=40?@"Fair":@"OK";
+    return !isfinite(n)||n<0?@"未知":n==0?@"耗尽":n<=10?@"危险":n<=20?@"偏低":n<=40?@"中等":@"正常";
+}
+static void syncLocaleStrings(void) {
+    if (capsuleMenu) {
+        for (NSMenuItem *item in capsuleMenu.itemArray) {
+            if (item.tag == 2) item.title = langId == 1 ? @"Capsule settings" : @"浮窗设置";
+            else if (item.tag == 5) item.title = langId == 1 ? @"Schedule \"Continue\"…" : @"安排「继续」…";
+            else if (item.tag == 3) item.title = langId == 1 ? @"Hide capsule" : @"隐藏浮窗";
+            else if (item.tag == 4) item.title = langId == 1 ? @"Quit Pacer…" : @"退出 Pacer…";
+        }
+    }
+    if (statusQuitMenu && statusQuitMenu.itemArray.count > 0) {
+        statusQuitMenu.itemArray[0].title = langId == 1 ? @"Quit" : @"退出";
+    }
+    if (statusItem && statusItem.button) {
+        statusItem.button.toolTip = langId == 1
+            ? @"Codex Pacer · Left-click to show, right-click to quit"
+            : @"Codex Pacer · 左键唤回浮窗，右键退出";
+        statusItem.button.accessibilityLabel = langId == 1 ? @"Codex Pacer menu bar icon" : @"Codex Pacer 菜单栏图标";
+    }
+    if (knob) knob.toolTip = langId == 1 ? @"Drag capsule" : @"拖动浮窗";
+    if (resizeGrip) resizeGrip.toolTip = langId == 1 ? @"Drag to resize" : @"拖动调整窗口大小";
+}
 static void constrain(void) {
     NSScreen *screen=panel.screen?:NSScreen.mainScreen;if(!screen)return;
     NSRect f=panel.frame, b=screen.visibleFrame;
@@ -350,15 +395,23 @@ static void renderCurrent(void) {
     BOOL show = (barVisible || standalonePanel) && sessionActive && screensAwake;
     if (!show) hidePanelSmoothly();
     syncPanelLevel();
-    if(!data.ready){summary.title=@"暂不可用";summary.toolTip=nil;detail.stringValue=@"";if(!expanded)return;}
+    syncLocaleStrings();
+    if(!data.ready){summary.title=langId==1?@"Unavailable":@"暂不可用";summary.toolTip=nil;detail.stringValue=@"";if(!expanded)return;}
     if (!show && isFadingOut) return;
     double min=MIN(data.five,data.week);
     NSString *fiveStr = percent(data.five);
     NSString *weekStr = percent(data.week);
-    NSString *modeWord = used ? @"已用" : @"剩余";
-    NSString *status=[NSString stringWithFormat:@"%@%@%@",level(min),data.guard?@" · 已保护":@"",data.attention?@" · 需核对":@""];
-    NSMutableString *text=[NSMutableString stringWithFormat:@"5h %@  ·  周 %@  %@",fiveStr,weekStr,modeWord];
-    if(mode>0)[text appendFormat:@"  │  待发 %d",data.wait];
+    NSString *modeWord = langId == 1 ? (used ? @"used" : @"left") : (used ? @"已用" : @"剩余");
+    NSString *guardWord = langId == 1 ? @" · Guarded" : @" · 已保护";
+    NSString *attnWord = langId == 1 ? @" · Check" : @" · 需核对";
+    NSString *status=[NSString stringWithFormat:@"%@%@%@",level(min),data.guard?guardWord:@"",data.attention?attnWord:@""];
+    NSMutableString *text=langId == 1
+        ? [NSMutableString stringWithFormat:@"5h %@  ·  Wk %@  %@",fiveStr,weekStr,modeWord]
+        : [NSMutableString stringWithFormat:@"5h %@  ·  周 %@  %@",fiveStr,weekStr,modeWord];
+    if(mode>0){
+        if (langId == 1) [text appendFormat:@"  │  %d queued",data.wait];
+        else [text appendFormat:@"  │  待发 %d",data.wait];
+    }
     [text appendFormat:@"  %@",status];
 
     NSMutableAttributedString *attr = [[NSMutableAttributedString alloc] initWithString:text attributes:@{
@@ -382,7 +435,7 @@ static void renderCurrent(void) {
     }
     if (mode > 0) {
         NSString *waitNum = [NSString stringWithFormat:@"%d", data.wait];
-        NSRange waitPrefix = [text rangeOfString:@"待发 "];
+        NSRange waitPrefix = [text rangeOfString:(langId == 1 ? @"│  " : @"待发 ")];
         if (waitPrefix.location != NSNotFound) {
             NSRange numRange = NSMakeRange(NSMaxRange(waitPrefix), waitNum.length);
             if (NSMaxRange(numRange) <= text.length) {
@@ -404,8 +457,10 @@ static void renderCurrent(void) {
     summary.title=text;
     summary.attributedTitle=attr;
     summary.accessibilityLabel=text;
-    NSString *tip=[NSString stringWithFormat:@"5h 重置 %@；周重置 %@。下一项 %@。%@。最后更新 %@。",stamp(data.freset),stamp(data.wreset),data.next?stamp(data.next):@"无",status,stamp(data.updated)];
-    summary.toolTip=tip;summary.accessibilityHelp=tip;panel.title=@"Codex Pacer · 额度";
+    NSString *tip=langId == 1
+        ? [NSString stringWithFormat:@"5h resets %@; Weekly resets %@. Next %@. %@. Updated %@.",stamp(data.freset),stamp(data.wreset),data.next?stamp(data.next):@"none",status,stamp(data.updated)]
+        : [NSString stringWithFormat:@"5h 重置 %@；周重置 %@。下一项 %@。%@。最后更新 %@。",stamp(data.freset),stamp(data.wreset),data.next?stamp(data.next):@"无",status,stamp(data.updated)];
+    summary.toolTip=tip;summary.accessibilityHelp=tip;panel.title=langId == 1 ? @"Codex Pacer · Quota" : @"Codex Pacer · 额度";
     if (!data.ready) {
         summary.title = @"Codex Pacer";
         summary.accessibilityLabel = summary.title;
@@ -418,7 +473,10 @@ static void renderCurrent(void) {
     BOOL plusBlocked = editingCompose && expanded;
     plus.hidden = (mode==0 && !expanded) || !data.ready;
     plus.enabled = !plusBlocked;
-    plus.toolTip = plusBlocked ? @"正在编辑定时消息" : @"新建定时任务";
+    plus.toolTip = langId == 1
+        ? (plusBlocked ? @"Editing scheduled message" : @"New scheduled message")
+        : (plusBlocked ? @"正在编辑定时消息" : @"新建定时任务");
+    plus.accessibilityLabel = langId == 1 ? @"New task" : @"新建任务";
     plus.alphaValue = plusBlocked ? 0.34 : 1.0;
     summary.hidden = NO;
 
@@ -443,11 +501,13 @@ static void renderCurrent(void) {
         ? (expanded ? @"chevron.down" : @"chevron.up")
         : (expanded ? @"chevron.up" : @"chevron.down");
     foldButton.title = expanded ? (upNow ? @"⌄" : @"⌃") : (upNow ? @"⌃" : @"⌄");
-    foldButton.toolTip = expanded ? @"收起面板" : @"展开面板";
+    foldButton.toolTip = langId == 1 ? (expanded ? @"Collapse panel" : @"Expand panel") : (expanded ? @"收起面板" : @"展开面板");
     foldButton.accessibilityLabel = foldButton.toolTip;
     styleSymbol(plus, @"plus", 13.0, NSFontWeightMedium, (editingCompose && expanded) ? themeMuted() : themeInk());
     styleSymbol(foldButton, foldSym, 11.5, NSFontWeightSemibold, themeMuted());
-    followItem.title = anchor.edge ? @"解除吸附" : @"吸附到 Codex 顶部";
+    followItem.title = langId == 1
+        ? (anchor.edge ? @"Detach" : @"Dock to Codex")
+        : (anchor.edge ? @"解除吸附" : @"吸附到 Codex 顶部");
     foldItem.title = foldButton.toolTip;
     if (detailed) updateResetDetail((long long)NSDate.date.timeIntervalSince1970);
 
@@ -666,7 +726,7 @@ static void render(void) {
 }
 static void save(void){
  NSRect bar = expanded ? restingFrame : panel.frame;
- if(!ephemeral)[NSUserDefaults.standardUserDefaults setObject:@{@"mode":@(mode),@"used":@(used),@"top":@(top),@"hidden":@(hidden),@"edge":@(anchor.edge),@"ratio":@(anchor.ratio),@"offsetY":@(anchor.offsetY),@"topLeft":NSStringFromPoint(NSMakePoint(NSMinX(bar), NSMaxY(bar))),@"customWidth":@(customWidth),@"customHeight":@(customEditorHeight),@"theme":@(themeId)} forKey:domain];
+ if(!ephemeral)[NSUserDefaults.standardUserDefaults setObject:@{@"mode":@(mode),@"used":@(used),@"top":@(top),@"hidden":@(hidden),@"edge":@(anchor.edge),@"ratio":@(anchor.ratio),@"offsetY":@(anchor.offsetY),@"topLeft":NSStringFromPoint(NSMakePoint(NSMinX(bar), NSMaxY(bar))),@"customWidth":@(customWidth),@"customHeight":@(customEditorHeight),@"theme":@(themeId),@"lang":@(langId)} forKey:domain];
 }
 @implementation PacerButton {
     BOOL _hovered;
@@ -1358,6 +1418,7 @@ static void ensureStatusItem(void) {
     statusItem.button.toolTip = @"Codex Pacer · 左键唤回浮窗，右键退出";
     statusItem.button.accessibilityLabel = @"Codex Pacer 菜单栏图标";
     syncStatusItemIcon();
+    syncLocaleStrings();
 }
 static void applicationActivated(NSString *bundle) {
     dockForeground = isDockApp(bundle);
@@ -1423,7 +1484,8 @@ void PacerStartCapsule(void *window,int fixture,int persist,int test,void (*acti
     anchor.offsetY=MAX(-edgeRange,MIN(edgeRange,[p[@"offsetY"] doubleValue]));}
  if(p[@"customWidth"]){customWidth=[p[@"customWidth"] doubleValue];}
  if(p[@"customHeight"] && [p[@"customHeight"] doubleValue] >= 340){customEditorHeight=[p[@"customHeight"] doubleValue];}
- if(p[@"theme"]){themeId=MAX(0,MIN(5,[p[@"theme"] intValue]));}}
+ if(p[@"theme"]){themeId=MAX(0,MIN(5,[p[@"theme"] intValue]));}
+ if(p[@"lang"]){langId=[p[@"lang"] intValue]==1?1:0;}}
  NSRect b=NSScreen.mainScreen.visibleFrame;
  NSSize initial = NSMakeSize(mode==0 ? 296 : 416, mode==2 ? 64 : 40);
  NSRect initialFrame = NSMakeRect(NSMidX(b)-initial.width/2,NSMaxY(b)-initial.height-12,initial.width,initial.height);
@@ -1470,7 +1532,7 @@ void PacerStartCapsule(void *window,int fixture,int persist,int test,void (*acti
  resizeGrip=[[PacerResizeGrip alloc] initWithFrame:NSMakeRect(400,0,16,16)];resizeGrip.toolTip=@"拖动调整窗口大小";resizeGrip.hidden=YES;[v addSubview:resizeGrip];
  for(NSView *control in @[knob,mascotView,summary,plus,foldButton,detail])
      control.autoresizingMask = NSViewMinYMargin;
- NSMenu *menu=[NSMenu new]; int tags[]={2,5,7,8,3,4}; int idx=0;for(NSString *title in @[@"浮窗设置",@"安排「继续」…",@"解除吸附",@"展开面板",@"隐藏浮窗",@"退出 Pacer…"]){NSMenuItem *item=[[NSMenuItem alloc] initWithTitle:title action:@selector(menu:) keyEquivalent:@""];item.tag=tags[idx++];item.target=a;if(item.tag==7)followItem=item;if(item.tag==8)foldItem=item;[menu addItem:item];}v.menu=menu;cardView.menu=menu;summary.menu=menu;plus.menu=menu;foldButton.menu=menu;knob.menu=menu;
+ NSMenu *menu=[NSMenu new]; int tags[]={2,5,7,8,3,4}; int idx=0;for(NSString *title in @[@"浮窗设置",@"安排「继续」…",@"解除吸附",@"展开面板",@"隐藏浮窗",@"退出 Pacer…"]){NSMenuItem *item=[[NSMenuItem alloc] initWithTitle:title action:@selector(menu:) keyEquivalent:@""];item.tag=tags[idx++];item.target=a;if(item.tag==7)followItem=item;if(item.tag==8)foldItem=item;[menu addItem:item];}capsuleMenu=menu;syncLocaleStrings();v.menu=menu;cardView.menu=menu;summary.menu=menu;plus.menu=menu;foldButton.menu=menu;knob.menu=menu;
  if (!testing && NSApp.isRunning) {
      ensureStatusItem();
      [NSDistributedNotificationCenter.defaultCenter addObserverForName:@"AppleInterfaceThemeChangedNotification" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
@@ -1529,6 +1591,8 @@ void PacerCapsuleSet(int v){if(!NSThread.isMainThread){dispatch_sync(dispatch_ge
  if(v&64)anchor.edge=0;else if(!anchor.edge)anchor=(PacerAnchor){1,.5,0};render();save();}
 int PacerCapsuleTheme(void){if(!NSThread.isMainThread){__block int n;dispatch_sync(dispatch_get_main_queue(),^{n=PacerCapsuleTheme();});return n;}return themeId;}
 void PacerCapsuleSetTheme(int t){if(!NSThread.isMainThread){dispatch_sync(dispatch_get_main_queue(),^{PacerCapsuleSetTheme(t);});return;}themeId=MAX(0,MIN(5,t));render();save();}
+int PacerCapsuleLang(void){if(!NSThread.isMainThread){__block int n;dispatch_sync(dispatch_get_main_queue(),^{n=PacerCapsuleLang();});return n;}return langId;}
+void PacerCapsuleSetLang(int l){if(!NSThread.isMainThread){dispatch_sync(dispatch_get_main_queue(),^{PacerCapsuleSetLang(l);});return;}langId=l==1?1:0;syncLocaleStrings();render();save();}
 int PacerGaugeTest(void){if(!NSThread.isMainThread){__block int n;dispatch_sync(dispatch_get_main_queue(),^{n=PacerGaugeTest();});return n;}if(!testing||!data.ready)return 0;return [summary.title containsString:@"5h"]&&[summary.title containsString:@"周"]&&summary.toolTip.length>0;}
 void PacerSetEditing(int editing){if(!NSThread.isMainThread){dispatch_async(dispatch_get_main_queue(),^{PacerSetEditing(editing);});return;}BOOL next=editing!=0;if(editingCompose==next)return;editingCompose=next;renderCurrent();}
 int PacerAddEnabled(void){if(!NSThread.isMainThread){__block int n;dispatch_sync(dispatch_get_main_queue(),^{n=PacerAddEnabled();});return n;}return plus && !plus.hidden && plus.enabled ? 1 : 0;}

@@ -2,14 +2,17 @@ import { useEffect, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 import { Select } from './Select';
+import { copy, useLocale } from './i18n';
 
 export function CapsuleControls() {
+  const [locale, setLocale] = useLocale();
+  const t = copy[locale].capsule;
   const [v, set] = useState<number | null>(null),
     [error, show] = useState('');
   const pull = () =>
     invoke<number>('capsule_prefs')
       .then(set)
-      .catch(() => show('浮窗设置暂不可用'));
+      .catch(() => show(t.unavailable));
   useEffect(() => {
     void pull();
     const on = () => void pull();
@@ -23,31 +26,47 @@ export function CapsuleControls() {
   const change = (n: number) => {
     invoke('set_capsule_prefs', { value: n })
       .then(() => set(n))
-      .catch(() => show('设置未保存'));
+      .catch(() => show(t.saveFailed));
   };
   return (
     <details id="capsule-settings">
-      <summary>额度浮窗</summary>
-      <p>
-        默认吸附在 Codex 顶部。其他窗口可以遮住浮窗。切回 Codex 时，面板自动收起为额度条。
-        拖动额度文字或左侧圆点到上下边缘可吸附，拖到窗口中间可自由放置。
-      </p>
+      <summary>{t.summary}</summary>
+      <p>{t.desc}</p>
+      <div className="field-label lang-row">
+        <span>{t.language}</span>
+        <div className="row segments lang-segments" role="group" aria-label={t.language}>
+          <button
+            type="button"
+            aria-pressed={locale === 'zh'}
+            onClick={() => setLocale('zh')}
+          >
+            中文
+          </button>
+          <button
+            type="button"
+            aria-pressed={locale === 'en'}
+            onClick={() => setLocale('en')}
+          >
+            English
+          </button>
+        </div>
+      </div>
       {v !== null && (
         <>
           <label className="field-label">
-            显示模式
+            {t.modeLabel}
             <Select value={v & 3} onChange={(e) => change((v & ~3) | Number(e.target.value))}>
-              <option value="0">极简</option>
-              <option value="1">标准</option>
-              <option value="2">详细 · 含重置倒计时</option>
+              <option value="0">{t.modeMinimal}</option>
+              <option value="1">{t.modeStandard}</option>
+              <option value="2">{t.modeDetailed}</option>
             </Select>
           </label>
           {(
             [
-              [4, '显示已用比例（规则仍按剩余）'],
-              [64, '解除吸附，固定在屏幕上'],
-            [8, 'Codex 隐藏或最小化时也置顶'],
-              [16, '隐藏浮窗'],
+              [4, t.usedRatio],
+              [64, t.detach],
+              [8, t.alwaysTop],
+              [16, t.hide],
             ] as const
           ).map(([bit, label]) => (
             <label key={bit} className="check-row">

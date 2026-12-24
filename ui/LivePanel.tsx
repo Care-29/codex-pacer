@@ -9,6 +9,7 @@ import { MascotLogo } from './MascotLogo';
 import { QuotaBar } from './QuotaBar';
 import { ThemeHeaderControl } from './ThemeSwitcher';
 import { useTheme, type ThemeSpec } from './themes';
+import { copy, formatTime, useLocale, type Locale } from './i18n';
 import { threadDirectory, type Project, type Thread } from './threadDirectory';
 
 export type LiveView = {
@@ -39,40 +40,6 @@ export const live = {
   limits: (epoch: string, revision: number, five: number, week: number) =>
     invoke<void>('live_limits', { epoch, revision, five, week }),
 };
-const reasons: Record<string, string> = {
-  target: '目标无法核实',
-  verify: '同一对话有未决消息',
-  scheduled: '已安排',
-  paused: '已暂停',
-  earlier: '等待前一条',
-  due: '到点待检查',
-  quota: '等待额度恢复',
-  guard: '额度保护暂停中',
-  missed: '已过期，请重新安排',
-};
-const errors: Record<string, string> = {
-  desktop_index: '暂时无法读取桌面索引',
-  workspace: '无法确认唯一的桌面工作区',
-  login: '请确认 Codex 已登录',
-  identity_unavailable: '桌面身份核验失败',
-  changed: '正在重新核验账号',
-  desktop_unavailable: '请确认只运行了一个受支持的 Codex 实例',
-  read_failed: '读取失败，稍后自动重试',
-  read_timeout: '读取超时，稍后自动重试',
-  quota: '等待可用额度',
-  target: '未确认目标，暂缓入队',
-  unknown: '请核对原对话，系统不会重发',
-  quota_unavailable: '额度不可用，稍后自动重试',
-};
-const time = (s: number) =>
-  new Date(s * 1000).toLocaleString('zh-CN', {
-    month: 'numeric',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  });
 const localInput = (s: number) => {
   const t = new Date(s * 1000);
   return new Date(t.getTime() - t.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
@@ -84,25 +51,28 @@ function Quota({
   reset,
   secondary = false,
   barStyle,
+  locale,
 }: {
   label: string;
   n: number;
   reset: number;
   secondary?: boolean;
   barStyle: ThemeSpec['barStyle'];
+  locale: Locale;
 }) {
+  const t = copy[locale].live;
   const pct = Math.round(n * 10) / 10;
   return (
     <div className="balance">
       <div>
-        <span>{label}剩余</span>
+        <span>{locale === 'en' ? `${label} ${t.remainingSuffix}` : `${label}${t.remainingSuffix}`}</span>
         <span className="quota-value-group">
           <b>{pct}%</b>
           <span className="quota-pct-badge">{pct}%</span>
         </span>
       </div>
-      <QuotaBar value={n} ariaLabel={label + '剩余'} secondary={secondary} barStyle={barStyle} />
-      <small>预计 {time(reset)} 重置</small>
+      <QuotaBar value={n} ariaLabel={label + t.remainingSuffix} secondary={secondary} barStyle={barStyle} />
+      <small>{t.resetsAt(formatTime(reset, locale))}</small>
     </div>
   );
 }
@@ -129,22 +99,23 @@ const blank = (): Draft => ({
   unit: 60,
 });
 
-function Limits({ v, epoch, done }: { v: LiveView; epoch: string; done: () => void }) {
+function Limits({ v, epoch, done, locale }: { v: LiveView; epoch: string; done: () => void; locale: Locale }) {
+  const t = copy[locale].live;
   const level = (w: string) => v.rules[0]?.levels.find((l) => l.window === w)?.threshold ?? 0;
   const [five, F] = useState(level('FiveHours')),
     [week, W] = useState(level('Week')),
     [msg, M] = useState('');
   return (
     <details>
-      <summary>额度保护</summary>
-      <p>任一窗口剩余比例达到或低于设定值时，全天暂停新消息。已入队的消息和正在执行的工作不受影响。</p>
+      <summary>{t.guardSummary}</summary>
+      <p>{t.guardDesc}</p>
       <div className="row">
         <label className="inline-field">
-          5 小时{' '}
+          {t.guard5h}{' '}
           <input type="number" min="0" max="100" value={five} onChange={(e) => F(Number(e.target.value))} />%
         </label>
         <label className="inline-field">
-          每周{' '}
+          {t.guardWeek}{' '}
           <input type="number" min="0" max="100" value={week} onChange={(e) => W(Number(e.target.value))} />%
         </label>
         <button
@@ -152,13 +123,13 @@ function Limits({ v, epoch, done }: { v: LiveView; epoch: string; done: () => vo
             live
               .limits(epoch, v.revision, five, week)
               .then(() => {
-                M('已保存');
+                M(t.guardSaved);
                 done();
               })
-              .catch(() => M('请检查 0 到 100 的整数值并重试'))
+              .catch(() => M(t.guardError))
           }
         >
-          保存保护
+          {t.guardSave}
         </button>
       </div>
       {msg && <small>{msg}</small>}
@@ -177,6 +148,9 @@ const statusTone = (reasonKey: string | undefined, paused: boolean, unresolved: 
 
 export function LivePanel({ s, plans, v, reload, power }: Props) {
   const [theme] = useTheme();
+  const [locale] = useLocale();
+  const t = copy[locale].live;
+  const appText = copy[locale].app;
   const [draft, D] = useState<Draft | null>(null),
     [acknowledged, acknowledge] = useState(false),
     [savedHere, setSavedHere] = useState(false),
@@ -277,7 +251,7 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
     setConfirmDiscard(false);
     setLeavingCompose(null);
     if (draft) {
-      if (quick && !draft.body.trim()) D({ ...draft, body: '继续' });
+      if (quick && !draft.body.trim()) D({ ...draft, body: t.quickContinue });
       setFocusTarget((prev) => ({ kind: 'editor', seq: prev.seq + 1 }));
       return;
     }
@@ -290,7 +264,7 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
     } else {
       const base = blank();
       initialDraftRef.current = base;
-      D({ ...base, body: quick ? '继续' : '' });
+      D({ ...base, body: quick ? t.quickContinue : '' });
       P('');
       acknowledge(false);
       if (quick) setPreserved(null);
@@ -316,10 +290,10 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
   const target = v.threads.find((c) => c.id === draft?.target && (!project || c.project === project));
   const targetProject = target?.project ? projects.get(target.project) : undefined;
   const emptyHint = !v.projects
-    ? '暂时无法读取侧边栏项目'
+    ? t.emptySidebar
     : selectedProject?.id.startsWith('chatgpt:')
-      ? 'ChatGPT 项目暂不支持定时发送'
-      : '暂无可选的 Codex 对话';
+      ? t.emptyChatgpt
+      : t.emptyThreads;
   const isDirty = useMemo(() => {
     if (!draft) return false;
     const base = initialDraftRef.current ?? blank();
@@ -347,7 +321,7 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
 
   const leaveCompose = (mode: 'keep' | 'discard', focusHome = true) => {
     if (!draft) return;
-    setLeavingCompose({ title: draft.version ? '重新安排' : '新建定时消息' });
+    setLeavingCompose({ title: draft.version ? t.composeEdit : t.composeNew });
     if (mode === 'keep') {
       setPreserved({
         draft,
@@ -402,7 +376,7 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
       N(result ?? msg);
       reload();
     } catch {
-      N('未完成，请核对目标、任务状态与时间后重试。');
+      N(t.actionFailed);
     } finally {
       inFlight.current = false;
       B(false);
@@ -419,7 +393,7 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
           localInput(at).slice(0, 16) !== draft.date.slice(0, 16)
         : !Number.isSafeInteger(seconds) || seconds < 1 || Date.now() + seconds * 1000 > 8.64e15
     ) {
-      N('请选择有效的未来时间或至少 1 秒的延迟。');
+      N(t.invalidTime);
       return;
     }
     void run(async () => {
@@ -433,8 +407,8 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
       });
       setSavedHere(true);
       leaveCompose('discard', true);
-      if (plans.some((p) => p.id === draft.id && p.paused)) return '已保存，任务仍处于暂停状态。';
-      return '已安排，预计 ' + time(due) + ' 入队。';
+      if (plans.some((p) => p.id === draft.id && p.paused)) return t.savedPaused;
+      return t.scheduledAt(formatTime(due, locale));
     });
   };
   const q = v.quota;
@@ -466,10 +440,10 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
   const maxUsedPct = q ? Math.round(Math.max(100 - q.five, 100 - q.week)) : 0;
   const status =
     s.mode === 'Standby'
-      ? '请先打开 Codex'
+      ? t.statusStandby
       : ready
-        ? '已连接 Codex'
-        : (errors[v.status] ?? '正在核验当前账号…');
+        ? t.statusReady
+        : (t.errors[v.status] ?? t.statusVerifying);
   const homePaneClass = [
     'panel-pane home-pane',
     draft ? (navPhase === 'entering' ? 'is-leaving-enter' : 'is-hidden') : navPhase === 'returning' ? 'is-entering-back' : '',
@@ -495,7 +469,7 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
           <button
             className="refresh"
             disabled={busy || s.mode === 'Standby'}
-            onClick={() => void run(live.refresh, '已请求刷新')}
+            onClick={() => void run(live.refresh, t.refreshRequested)}
           >
             <svg
               viewBox="0 0 24 24"
@@ -511,7 +485,7 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
               <path d="M21 12a9 9 0 1 1-2.64-6.36" />
               <path d="M21 3v6h-6" />
             </svg>
-            刷新
+            {appText.refresh}
           </button>
         </div>
       </header>
@@ -519,32 +493,32 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
         <section className={homePaneClass} aria-hidden={!!draft}>
           {q && (
             <div className="balances">
-              <Quota label="5 小时" n={q.five} reset={q.five_reset} barStyle={theme.barStyle} />
-              <Quota label="本周" n={q.week} reset={q.week_reset} secondary barStyle={theme.barStyle} />
+              <Quota label={t.quota5h} n={q.five} reset={q.five_reset} barStyle={theme.barStyle} locale={locale} />
+              <Quota label={t.quotaWeek} n={q.week} reset={q.week_reset} secondary barStyle={theme.barStyle} locale={locale} />
             </div>
           )}
-          {!ready && <p className="hint">登录状态和额度核验通过后即可选择对话。等待期间不会发送消息。</p>}
+          {!ready && <p className="hint">{t.notReadyHint}</p>}
           {exhausted && (
             <p className="hint">
-              {q!.week <= 0 ? '每周' : '5 小时'}额度已耗尽，仍可安排消息。到点后会等待额度恢复。
+              {t.exhaustedHint(q!.week <= 0)}
             </p>
           )}
           {!exhausted && blocked && (
-            <p className="hint">已达到保护阈值，暂停入队。可在下方「额度保护」查看设置。</p>
+            <p className="hint">{t.blockedHint}</p>
           )}
-          {ready && errors[v.status] && <p className="hint">{errors[v.status]}</p>}
+          {ready && t.errors[v.status] && <p className="hint">{t.errors[v.status]}</p>}
           {v.received && (
             <p className="success" role="status">
-              已确认 Codex 原生队列接收。是否开始执行请查看原对话。
+              {t.received}
             </p>
           )}
           <div className="row heading">
             <div className="home-heading-title">
-              <h1>定时消息</h1>
-              {preserved && <span className="draft-badge">有草稿</span>}
+              <h1>{t.heading}</h1>
+              {preserved && <span className="draft-badge">{t.draftBadge}</span>}
             </div>
             <button ref={homeNewBtnRef} className="primary" disabled={!ready || !!draft} onClick={() => openCompose()}>
-              ＋ 新建定时消息
+              {t.newMessage}
             </button>
           </div>
           {note && <p role="status">{note}</p>}
@@ -565,30 +539,30 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
                   <path d="m22 2-7 20-4-9-9-4Z" />
                 </svg>
               </div>
-              <span>没有待发消息</span>
-              <small>选择对话，写好消息，再设定发送时间。</small>
+              <span>{t.emptyTitle}</span>
+              <small>{t.emptyHint}</small>
             </div>
           )}
           {s.tasks.length > 0 && (
             <div className="task-group">
-              {s.tasks.map((t) => {
-                const p = plans.find((p) => p.id === t.id),
-                  c = v.threads.find((c) => c.id === t.target),
+              {s.tasks.map((tItem) => {
+                const p = plans.find((p) => p.id === tItem.id),
+                  c = v.threads.find((c) => c.id === tItem.target),
                   group = c?.project ? projects.get(c.project) : undefined,
-                  a = s.unresolved.find((a) => a.task === t.id),
-                  sending = v.pending === t.id;
+                  a = s.unresolved.find((a) => a.task === tItem.id),
+                  sending = v.pending === tItem.id;
                 const label = sending
-                  ? '正在核对并入队'
+                  ? t.sending
                   : a
-                    ? '送达待确认'
+                    ? t.unverified
                     : p?.paused
-                      ? '已暂停'
-                      : (reasons[v.reasons[t.id]] ?? '正在检查');
+                      ? t.paused
+                      : (t.reasons[v.reasons[tItem.id]] ?? t.checking);
                 return (
-                  <article key={t.id}>
+                  <article key={tItem.id}>
                     <div className="task-head">
-                      <strong className="task-time">{p ? time(p.due) : '草稿'}</strong>
-                      <span className={statusTone(v.reasons[t.id], !!p?.paused, !!a, sending)}>{label}</span>
+                      <strong className="task-time">{p ? formatTime(p.due, locale) : t.draftLabel}</strong>
+                      <span className={statusTone(v.reasons[tItem.id], !!p?.paused, !!a, sending)}>{label}</span>
                     </div>
                     <div className="task-meta">
                       {c ? (
@@ -596,13 +570,13 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
                           {labels.get(c.id) ?? c.title}
                           {group && <> · <span title={group.tooltip}>{group.label}</span></>}
                         </span>
-                      ) : '目标待核实'}
+                      ) : t.targetUnverified}
                     </div>
-                    <p className="task-preview">{t.preview}</p>
-                    {a && !sending && <p className="hint">可能已经发出，请先核对原对话。不会自动重发。</p>}
-                    {action?.t.id === t.id ? (
+                    <p className="task-preview">{tItem.preview}</p>
+                    {a && !sending && <p className="hint">{t.unresolvedHint}</p>}
+                    {action?.t.id === tItem.id ? (
                       <div role="alert">
-                        <span>{action.ack ? '确认已收到并清除本地任务？' : '确认删除这条定时消息？'}</span>
+                        <span>{action.ack ? t.confirmAck : t.confirmDelete}</span>
                         <div className="row">
                           <button
                             className="primary"
@@ -612,20 +586,20 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
                                 if (action.ack) await live.ack(s.epoch, action.ack);
                                 else await api.remove(s.epoch, action.t);
                                 A(null);
-                              }, '已移除')
+                              }, t.removed)
                             }
                           >
-                            确认
+                            {t.confirm}
                           </button>
-                          <button onClick={() => A(null)}>返回</button>
+                          <button onClick={() => A(null)}>{t.backShort}</button>
                         </div>
                       </div>
                     ) : (
                       !sending && (
                         <div className="task-actions">
                           {a ? (
-                            <button className="primary" disabled={busy} onClick={() => A({ t, ack: a.id })}>
-                              已收到，移除
+                            <button className="primary" disabled={busy} onClick={() => A({ t: tItem, ack: a.id })}>
+                              {t.receivedRemove}
                             </button>
                           ) : (
                             <>
@@ -633,12 +607,12 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
                                 disabled={busy}
                                 onClick={() =>
                                   void run(async () => {
-                                    const body = await api.body(s.epoch, t.id);
+                                    const body = await api.body(s.epoch, tItem.id);
                                     const next: Draft = {
                                       ...blank(),
-                                      id: t.id,
-                                      version: t.version,
-                                      target: t.target,
+                                      id: tItem.id,
+                                      version: tItem.version,
+                                      target: tItem.target,
                                       body,
                                       fixed: true,
                                       date: p ? localInput(p.due) : '',
@@ -653,23 +627,23 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
                                   }, '')
                                 }
                               >
-                                编辑时间或内容
+                                {t.editTask}
                               </button>
                               {p && (
                                 <button
                                   disabled={busy}
                                   onClick={() =>
                                     void run(
-                                      () => plansApi.pause(s.epoch, t, !p.paused),
-                                      p.paused ? '已恢复' : '已暂停',
+                                      () => plansApi.pause(s.epoch, tItem, !p.paused),
+                                      p.paused ? t.resumed : t.paused,
                                     )
                                   }
                                 >
-                                  {p.paused ? '恢复' : '暂停'}
+                                  {p.paused ? t.resume : t.pause}
                                 </button>
                               )}
-                              <button className="btn-ghost btn-danger" disabled={busy} onClick={() => A({ t })}>
-                                取消任务
+                              <button className="btn-ghost btn-danger" disabled={busy} onClick={() => A({ t: tItem })}>
+                                {t.cancelTask}
                               </button>
                             </>
                           )}
@@ -683,13 +657,13 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
           )}
           <footer>
             <div className="settings-group">
-              {ready && <Limits key={v.revision} v={v} epoch={s.epoch} done={reload} />}
+              {ready && <Limits key={v.revision} v={v} epoch={s.epoch} done={reload} locale={locale} />}
               <CapsuleControls />
               {power && <div className="power-card">{power}</div>}
             </div>
             {q && (
               <small className="foot-meta">
-                额度更新于 {time(q.at)} · 仅保护 Pacer 新发送的消息
+                {t.footMeta(formatTime(q.at, locale))}
               </small>
             )}
           </footer>
@@ -700,7 +674,7 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
             <div className="compose-nav">
               <div className="compose-nav-left">
                 <button type="button" className="btn-back" tabIndex={-1}>
-                  ← 返回主页
+                  {t.backHome}
                 </button>
                 <h1 className="compose-title">{leavingCompose.title}</h1>
               </div>
@@ -711,19 +685,19 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
         )}
 
         {draft && (
-          <section className={composePaneClass} aria-label={draft.version ? '重新安排' : '新建定时消息'}>
+          <section className={composePaneClass} aria-label={draft.version ? t.composeEdit : t.composeNew}>
             <div className="compose-nav">
               <div className="compose-nav-left">
                 <button type="button" className="btn-back" disabled={busy} onClick={requestBack}>
-                  ← 返回主页
+                  {t.backHome}
                 </button>
-                <h1 className="compose-title">{draft.version ? '重新安排' : '新建定时消息'}</h1>
+                <h1 className="compose-title">{draft.version ? t.composeEdit : t.composeNew}</h1>
               </div>
               <span className="compose-kbd-hint">Esc</span>
             </div>
             {confirmDiscard && (
-              <div className="discard-bar" role="alertdialog" aria-label="未保存内容确认">
-                <span>有未保存的编辑内容</span>
+              <div className="discard-bar" role="alertdialog" aria-label={t.discardTitle}>
+                <span>{t.discardTitle}</span>
                 <div className="discard-actions">
                   <button
                     type="button"
@@ -731,7 +705,7 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
                     disabled={busy}
                     onClick={() => leaveCompose('keep', true)}
                   >
-                    保留草稿并返回
+                    {t.discardKeep}
                   </button>
                   <button
                     type="button"
@@ -739,7 +713,7 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
                     disabled={busy}
                     onClick={() => leaveCompose('discard', true)}
                   >
-                    放弃并清空
+                    {t.discardClear}
                   </button>
                   <button
                     type="button"
@@ -750,7 +724,7 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
                       textarea.current?.focus({ preventScroll: true });
                     }}
                   >
-                    继续编辑
+                    {t.discardStay}
                   </button>
                 </div>
               </div>
@@ -758,7 +732,7 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
             <fieldset disabled={busy} className="compose">
               <div className="compose-grid">
                 <label>
-                  项目
+                  {t.project}
                   <Select
                     value={project}
                     disabled={!v.projects}
@@ -767,8 +741,8 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
                       patch({ target: '' });
                     }}
                   >
-                    <option value="">{v.projects ? '全部项目' : '侧边栏暂不可用'}</option>
-                    {project && !selectedProject && <option value={project} disabled>项目已移除</option>}
+                    <option value="">{v.projects ? t.allProjects : t.sidebarUnavailable}</option>
+                    {project && !selectedProject && <option value={project} disabled>{t.projectRemoved}</option>}
                     {Array.from(projects.values(), (p) => (
                       <option key={p.id} value={p.id} title={p.tooltip} data-detail={p.detail}>
                         {p.name}
@@ -777,17 +751,17 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
                   </Select>
                 </label>
                 <label>
-                  目标对话
+                  {t.thread}
                   <Select value={draft.target} disabled={!hasThreads} onChange={(e) => patch({ target: e.target.value })}>
-                    <option value="">{hasThreads ? '选择已有对话' : emptyHint}</option>
+                    <option value="">{hasThreads ? t.selectThread : emptyHint}</option>
                     {target && !targetProject && <option value={target.id}>{target.title}</option>}
                     {Array.from(groups)
                       .filter(([id, threads]) => threads.length && (!project || id === project))
                       .map(([id, threads]) => (
                         <optgroup key={id} label={projects.get(id)?.label} title={projects.get(id)?.tooltip}>
-                          {threads.map((t) => (
-                            <option key={t.id} value={t.id} title={labels.get(t.id)}>
-                              {labels.get(t.id)}
+                          {threads.map((th) => (
+                            <option key={th.id} value={th.id} title={labels.get(th.id)}>
+                              {labels.get(th.id)}
                             </option>
                           ))}
                         </optgroup>
@@ -796,14 +770,14 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
                 </label>
               </div>
               {targetProject && !project && <small title={targetProject.tooltip}>{targetProject.label}</small>}
-              {draft.target && !target && <p role="alert">目标对话已失效，请重新选择。</p>}
+              {draft.target && !target && <p role="alert">{t.invalidTarget}</p>}
               <label>
-                消息内容
+                {t.bodyLabel}
                 <textarea
                   ref={textarea}
                   rows={4}
                   value={draft.body}
-                  placeholder="输入要定时发送给 Codex 的消息"
+                  placeholder={t.bodyPlaceholder}
                   onChange={(e) => patch({ body: e.target.value })}
                 />
               </label>
@@ -814,18 +788,18 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
                     aria-pressed={!draft.fixed && draft.unit === 60 && draft.minutes === String(m)}
                     onClick={() => patch({ fixed: false, minutes: String(m), unit: 60 })}
                   >
-                    {m === 60 ? '1 小时' : m + ' 分钟'}
+                    {m === 60 ? t.presetHour : t.presetMin(m)}
                   </button>
                 ))}
                 <button aria-pressed={draft.fixed} onClick={() => patch({ fixed: true })}>
-                  指定时间
+                  {t.customTime}
                 </button>
               </div>
               {draft.fixed ? (
                 <label>
-                  本地时间 · {Intl.DateTimeFormat().resolvedOptions().timeZone}
+                  {t.localTime(Intl.DateTimeFormat().resolvedOptions().timeZone)}
                   <DateTimePicker
-                    aria-label="选择发送时间"
+                    aria-label={t.pickSendTime}
                     step="1"
                     value={draft.date}
                     onChange={(e) => patch({ date: e.target.value })}
@@ -833,9 +807,9 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
                 </label>
               ) : (
                 <div className="row duration">
-                  <span>延后</span>
+                  <span>{t.delay}</span>
                   <input
-                    aria-label="自定义时长"
+                    aria-label={t.customDuration}
                     type="number"
                     min="1"
                     value={draft.minutes}
@@ -843,13 +817,13 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
                   />
                   <Select
                     size="sm"
-                    aria-label="时长单位"
+                    aria-label={t.durationUnit}
                     value={draft.unit}
                     onChange={(e) => patch({ unit: Number(e.target.value) })}
                   >
-                    <option value={60}>分钟</option>
-                    <option value={1}>秒</option>
-                    <option value={3600}>小时</option>
+                    <option value={60}>{t.unitMin}</option>
+                    <option value={1}>{t.unitSec}</option>
+                    <option value={3600}>{t.unitHour}</option>
                   </Select>
                 </div>
               )}
@@ -860,7 +834,7 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
                     checked={acknowledged}
                     onChange={(e) => acknowledge(e.target.checked)}
                   />
-                  <span>同意此账号的定时消息到点加入 Codex 原生队列。对话忙碌时也会排队，入队后可能无法撤回。</span>
+                  <span>{t.consent}</span>
                 </label>
               )}
               {note && <p role="status">{note}</p>}
@@ -869,9 +843,9 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
                 disabled={!ready || busy || !target || !draft.body.trim() || (needsConsent && !acknowledged)}
                 onClick={schedule}
               >
-                {busy ? '保存中…' : draft.version ? '保存修改' : '定时发送'}
+                {busy ? t.saving : draft.version ? t.saveEdit : t.schedule}
               </button>
-              <small>请保持 Pacer 和 Codex 运行。未加载的对话可能需要打开后才执行。</small>
+              <small>{t.composeFoot}</small>
             </fieldset>
           </section>
         )}

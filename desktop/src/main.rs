@@ -8,7 +8,10 @@ mod capsule;
 mod live;
 mod power;
 mod usage;
-use capsule::{capsule_prefs, capsule_smoke, capsule_theme, set_capsule_prefs, set_capsule_theme};
+use capsule::{
+    capsule_locale, capsule_prefs, capsule_smoke, capsule_theme, set_capsule_locale,
+    set_capsule_prefs, set_capsule_theme,
+};
 use power::{idle_status, set_idle};
 mod guarddesk;
 mod native_work;
@@ -50,7 +53,8 @@ fn finish_panel_check(
                 Some("lost_draft") => "draft recovery",
                 Some("repeated_consent") => "repeated acknowledgement",
                 Some("panel_check_minimized") => "minimize",
-                _ => "editor",
+                Some(other) => other,
+                None => "editor",
             }
         )
     }
@@ -469,6 +473,8 @@ fn main() {
             set_capsule_prefs,
             capsule_theme,
             set_capsule_theme,
+            capsule_locale,
+            set_capsule_locale,
             capsule_smoke,
             idle_status,
             set_idle

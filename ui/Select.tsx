@@ -113,7 +113,25 @@ export function Select({
   const computePosition = () => {
     const el = triggerRef.current;
     if (!el) return null;
-    const rect = el.getBoundingClientRect();
+    const raw = el.getBoundingClientRect();
+    let dx = 0;
+    let dy = 0;
+    let cur: HTMLElement | null = el.parentElement;
+    while (cur) {
+      const tr = getComputedStyle(cur).transform;
+      if (tr && tr !== 'none') {
+        const m = new DOMMatrixReadOnly(tr);
+        dx += m.m41;
+        dy += m.m42;
+      }
+      cur = cur.parentElement;
+    }
+    const rect = {
+      left: raw.left - dx,
+      top: raw.top - dy,
+      bottom: raw.bottom - dy,
+      width: raw.width,
+    };
     const pad = 8;
     const spaceBelow = window.innerHeight - rect.bottom - pad;
     const spaceAbove = rect.top - pad;

@@ -15,14 +15,16 @@ import { LivePanel, live, type LiveView } from './LivePanel';
 import { MascotLogo } from './MascotLogo';
 import { ThemeHeaderControl } from './ThemeSwitcher';
 import { initTheme, useTheme } from './themes';
+import { copy, initLocale, useLocale } from './i18n';
 import './style.css';
 
 initTheme();
-
-const modes = { Standby: '待机', Unbound: '等待确认账号', Syncing: '同步中', Ready: '就绪' };
+initLocale();
 
 function App() {
   const [theme] = useTheme();
+  const [locale] = useLocale();
+  const t = copy[locale].app;
   useEffect(() => {
     const subscription = listen('pacer-live-changed', () => refresh((n) => n + 1));
     return () => {
@@ -230,8 +232,8 @@ function App() {
                 }}
               />
               <span>
-                待发时防止空闲休眠{' '}
-                {idle.held ? '（生效中）' : idle.unavailable ? '（系统不可用）' : ''}
+                {t.idleLive}
+                {idle.held ? t.idleHeld : idle.unavailable ? t.idleUnavailable : ''}
               </span>
             </label>
           )
@@ -249,14 +251,14 @@ function App() {
             <div className="empty-icon" aria-hidden="true">
               <MascotLogo theme={theme.id} size="md" />
             </div>
-            <strong>{note || '正在连接 Codex…'}</strong>
-            <small>保持 Codex 桌面端运行并登录，核验通过后自动进入控制台。</small>
+            <strong>{note || t.connecting}</strong>
+            <small>{t.connectingHint}</small>
           </div>
         )}
       </main>
     );
 
-  const statusText = s ? modes[s.mode] : '读取状态';
+  const statusText = s ? t.modes[s.mode] : t.modes.Syncing;
   const maxUsedPct = rep?.quota?.usable
     ? Math.round(Math.max(100 - (rep.quota.five ?? 100), 100 - (rep.quota.week ?? 100)))
     : 0;
@@ -266,7 +268,7 @@ function App() {
         <div className="brand">
           <MascotLogo theme={theme.id} size="md" usedPercent={maxUsedPct} />
           <span>Codex Pacer</span>
-          <span className="brand-sub">模拟工作区</span>
+          <span className="brand-sub">{t.demoBadge}</span>
         </div>
         <div className="header-actions">
           <span className={s?.mode === 'Ready' ? 'status-pill connected' : 'status-pill warn'}>
@@ -288,12 +290,12 @@ function App() {
               <path d="M21 12a9 9 0 1 1-2.64-6.36" />
               <path d="M21 3v6h-6" />
             </svg>
-            刷新
+            {t.refresh}
           </button>
         </div>
       </header>
 
-      <small className="mt-3">隔离模拟工作区 · 只在 Pacer 本机处理，不会操作 Codex。</small>
+      <small className="mt-3">{t.demoHint}</small>
 
       <div className="settings-group mt-3">
         <CapsuleControls />
@@ -310,8 +312,8 @@ function App() {
                 }}
               />
               <span>
-                仅在任务可自动推进时防止空闲休眠 ·{' '}
-                {idle.unavailable ? '系统无法防止休眠' : idle.held ? '生效中' : '未持有'}
+                {t.idleDemoPrefix}
+                {idle.unavailable ? t.idleDemoUnavailable : idle.held ? t.idleDemoHeld : t.idleDemoOff}
               </span>
             </label>
           </div>

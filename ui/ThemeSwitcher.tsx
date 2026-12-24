@@ -1,10 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { THEME_LIST, useTheme, type ThemeId } from './themes';
+import { copy, THEME_LABELS, useLocale } from './i18n';
 import { MascotLogo } from './MascotLogo';
 
 export function ThemeHeaderControl() {
   const [theme, setTheme] = useTheme();
+  const [locale] = useLocale();
+  const t = copy[locale].theme;
+  const activeLabel = THEME_LABELS[theme.id][locale];
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -74,8 +78,8 @@ export function ThemeHeaderControl() {
         ref={triggerRef}
         type="button"
         className="theme-trigger"
-        title="切换界面主题"
-        aria-label="切换界面主题"
+        title={t.trigger}
+        aria-label={t.trigger}
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
       >
@@ -83,7 +87,7 @@ export function ThemeHeaderControl() {
           <i style={{ background: theme.swatch[0] }} />
           <i style={{ background: theme.swatch[1] }} />
         </span>
-        <span className="theme-trigger-name">{theme.name}</span>
+        <span className="theme-trigger-name">{activeLabel.name}</span>
       </button>
       {open &&
         pos &&
@@ -92,7 +96,7 @@ export function ThemeHeaderControl() {
             ref={popRef}
             className="theme-popover"
             role="menu"
-            aria-label="选择界面主题"
+            aria-label={t.menuLabel}
             style={{
               top: pos.top,
               bottom: pos.bottom,
@@ -102,12 +106,13 @@ export function ThemeHeaderControl() {
             }}
           >
             <div className="theme-pop-head">
-              <strong>界面主题</strong>
-              <small>浮窗与面板同步</small>
+              <strong>{t.title}</strong>
+              <small>{t.synced}</small>
             </div>
             <div className="theme-grid">
               {THEME_LIST.map((item) => {
                 const active = item.id === theme.id;
+                const label = THEME_LABELS[item.id][locale];
                 return (
                   <button
                     key={item.id}
@@ -124,8 +129,8 @@ export function ThemeHeaderControl() {
                       <MascotLogo theme={item.id} size="sm" />
                     </span>
                     <span className="theme-item-text">
-                      <b>{item.name}</b>
-                      <small>{item.tag}</small>
+                      <b>{label.name}</b>
+                      <small>{label.tag}</small>
                     </span>
                   </button>
                 );

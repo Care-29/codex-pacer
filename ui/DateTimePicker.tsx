@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEventHandler } from 'react';
 import { createPortal } from 'react-dom';
+import { copy, useLocale } from './i18n';
 
 type Props = {
   value: string;
@@ -26,9 +27,9 @@ const defaultFuture = () => {
   return d;
 };
 
-const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
-
 export function DateTimePicker({ value, onChange, step = '1', disabled = false, 'aria-label': ariaLabel }: Props) {
+  const [locale] = useLocale();
+  const t = copy[locale].dt;
   const inputRef = useRef<HTMLInputElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
@@ -76,7 +77,7 @@ export function DateTimePicker({ value, onChange, step = '1', disabled = false, 
 
   const parsedCurrent = parseLocal(value);
   const displayDate = parsedCurrent
-    ? `${parsedCurrent.getFullYear()}年${parsedCurrent.getMonth() + 1}月${parsedCurrent.getDate()}日 周${WEEKDAYS[parsedCurrent.getDay()]}`
+    ? t.displayDate(parsedCurrent.getFullYear(), parsedCurrent.getMonth() + 1, parsedCurrent.getDate(), t.weekdays[parsedCurrent.getDay()])
     : '';
   const displayTime = parsedCurrent
     ? `${pad2(parsedCurrent.getHours())}:${pad2(parsedCurrent.getMinutes())}:${pad2(parsedCurrent.getSeconds())}`
@@ -130,21 +131,21 @@ export function DateTimePicker({ value, onChange, step = '1', disabled = false, 
   };
 
   const presets = useMemo(() => {
-    const t = new Date();
-    const plus1h = new Date(t.getTime() + 60 * 60 * 1000);
+    const cur = new Date();
+    const plus1h = new Date(cur.getTime() + 60 * 60 * 1000);
     plus1h.setSeconds(0, 0);
 
-    const tonight = new Date(t.getFullYear(), t.getMonth(), t.getDate(), 20, 0, 0);
-    const tomorrow9 = new Date(t.getFullYear(), t.getMonth(), t.getDate() + 1, 9, 0, 0);
-    const tomorrow14 = new Date(t.getFullYear(), t.getMonth(), t.getDate() + 1, 14, 0, 0);
+    const tonight = new Date(cur.getFullYear(), cur.getMonth(), cur.getDate(), 20, 0, 0);
+    const tomorrow9 = new Date(cur.getFullYear(), cur.getMonth(), cur.getDate() + 1, 9, 0, 0);
+    const tomorrow14 = new Date(cur.getFullYear(), cur.getMonth(), cur.getDate() + 1, 14, 0, 0);
 
     return [
-      { label: '1 小时后', date: plus1h },
-      ...(tonight.getTime() > t.getTime() + 60_000 ? [{ label: '今晚 20:00', date: tonight }] : []),
-      { label: '明早 09:00', date: tomorrow9 },
-      { label: '明天 14:00', date: tomorrow14 },
+      { label: t.presets.p1h, date: plus1h },
+      ...(tonight.getTime() > cur.getTime() + 60_000 ? [{ label: t.presets.pTonight20, date: tonight }] : []),
+      { label: t.presets.pTomorrow9, date: tomorrow9 },
+      { label: t.presets.pTomorrow14, date: tomorrow14 },
     ];
-  }, [open]);
+  }, [open, locale]);
 
   const isValidFuture = selDate.getTime() > Date.now();
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -182,7 +183,7 @@ export function DateTimePicker({ value, onChange, step = '1', disabled = false, 
               <span className="dt-time-chip">{displayTime}</span>
             </span>
           ) : (
-            <span>选择日期与时间</span>
+            <span>{t.placeholder}</span>
           )}
         </span>
         <svg
@@ -224,16 +225,16 @@ export function DateTimePicker({ value, onChange, step = '1', disabled = false, 
               }
             }}
           >
-            <div className="dt-sheet" role="dialog" aria-modal="true" aria-label="选择发送时间">
+            <div className="dt-sheet" role="dialog" aria-modal="true" aria-label={t.dialogLabel}>
               <div className="dt-sheet-head">
                 <div>
-                  <strong>选择发送时间</strong>
+                  <strong>{t.dialogLabel}</strong>
                   <small>{tz}</small>
                 </div>
                 <button
                   type="button"
                   className="btn-ghost dt-close"
-                  aria-label="关闭"
+                  aria-label={t.close}
                   onClick={() => {
                     setOpen(false);
                     triggerRef.current?.focus();
@@ -266,10 +267,10 @@ export function DateTimePicker({ value, onChange, step = '1', disabled = false, 
               <div className="dt-calendar">
                 <div className="dt-cal-nav">
                   <span className="dt-cal-title">
-                    {cursorYear} 年 {cursorMonth + 1} 月
+                    {t.monthTitle(cursorYear, cursorMonth)}
                   </span>
                   <div className="dt-cal-btns">
-                    <button type="button" className="dt-nav-btn" aria-label="上个月" onClick={() => shiftMonth(-1)}>
+                    <button type="button" className="dt-nav-btn" aria-label={t.prevMonth} onClick={() => shiftMonth(-1)}>
                       <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round"><path d="m15 18-6-6 6-6"/></svg>
                     </button>
                     <button
@@ -282,16 +283,16 @@ export function DateTimePicker({ value, onChange, step = '1', disabled = false, 
                         updateDay(n);
                       }}
                     >
-                      今天
+                      {t.today}
                     </button>
-                    <button type="button" className="dt-nav-btn" aria-label="下个月" onClick={() => shiftMonth(1)}>
+                    <button type="button" className="dt-nav-btn" aria-label={t.nextMonth} onClick={() => shiftMonth(1)}>
                       <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round"><path d="m9 18 6-6-6-6"/></svg>
                     </button>
                   </div>
                 </div>
 
                 <div className="dt-weekdays">
-                  {WEEKDAYS.map((w) => (
+                  {t.weekdays.map((w) => (
                     <span key={w}>{w}</span>
                   ))}
                 </div>
@@ -333,13 +334,13 @@ export function DateTimePicker({ value, onChange, step = '1', disabled = false, 
 
               <div className="dt-time-section">
                 <div className="dt-time-row">
-                  <span className="dt-time-label">时间</span>
+                  <span className="dt-time-label">{t.time}</span>
                   <div className="dt-time-steppers">
                     {(
                       [
-                        ['h', '时', selDate.getHours(), 23],
-                        ['m', '分', selDate.getMinutes(), 59],
-                        ['s', '秒', selDate.getSeconds(), 59],
+                        ['h', t.units.h, selDate.getHours(), 23],
+                        ['m', t.units.m, selDate.getMinutes(), 59],
+                        ['s', t.units.s, selDate.getSeconds(), 59],
                       ] as const
                     ).map(([part, unit, num, max], idx) => (
                       <div key={part} className="dt-unit-group">
@@ -348,7 +349,7 @@ export function DateTimePicker({ value, onChange, step = '1', disabled = false, 
                           <button
                             type="button"
                             className="dt-spin-btn"
-                            aria-label={`减少${unit}`}
+                            aria-label={t.dec(unit)}
                             onClick={() => updateTime(part, num - 1)}
                           >
                             −
@@ -379,7 +380,7 @@ export function DateTimePicker({ value, onChange, step = '1', disabled = false, 
                           <button
                             type="button"
                             className="dt-spin-btn"
-                            aria-label={`增加${unit}`}
+                            aria-label={t.inc(unit)}
                             onClick={() => updateTime(part, num + 1)}
                           >
                             +
@@ -410,8 +411,8 @@ export function DateTimePicker({ value, onChange, step = '1', disabled = false, 
               <div className="dt-sheet-foot">
                 <span className={isValidFuture ? 'dt-foot-summary' : 'dt-foot-warn'}>
                   {isValidFuture
-                    ? `${selDate.getMonth() + 1}月${selDate.getDate()}日 ${pad2(selDate.getHours())}:${pad2(selDate.getMinutes())}:${pad2(selDate.getSeconds())}`
-                    : '请选择当前之后的未来时间'}
+                    ? t.summaryDate(selDate.getMonth() + 1, selDate.getDate(), `${pad2(selDate.getHours())}:${pad2(selDate.getMinutes())}:${pad2(selDate.getSeconds())}`)
+                    : t.invalidFuture}
                 </span>
                 <div className="row">
                   <button
@@ -421,10 +422,10 @@ export function DateTimePicker({ value, onChange, step = '1', disabled = false, 
                       triggerRef.current?.focus();
                     }}
                   >
-                    取消
+                    {t.cancel}
                   </button>
                   <button type="button" className="primary" disabled={!isValidFuture} onClick={() => commit(selDate)}>
-                    确定
+                    {t.confirm}
                   </button>
                 </div>
               </div>
