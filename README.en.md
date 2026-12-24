@@ -2,15 +2,15 @@
 
 [简体中文](README.md) · [User guide](docs/USER_GUIDE.en.md) · [How it works](docs/HOW_IT_WORKS.en.md)
 
-**Keep Codex limits in view and schedule your next message in advance.**
+**Hit your five-hour Codex limit? Line up your next task before it resets.**
 
-Codex Pacer is an independent floating utility for Codex desktop users on macOS. Check your five-hour and weekly limits without repeatedly opening usage settings and schedule a message to a specific Codex conversation, for example a reminder to continue a task in 30 minutes. Pacer neither increases your limits nor replaces Codex.
+Codex Pacer is an independent floating companion for Codex desktop on macOS. Even when your five-hour allowance is exhausted, if your account and usage can be verified, choose a conversation, write the next task and schedule a message for after the displayed estimated reset. Pacer rechecks usage and protection at the scheduled time and queues only when eligible. It neither increases your limits nor replaces Codex.
 
 ## Features
 
-- **Usage at a glance:** remaining or used percentages, estimated resets and refresh state; expanded panel, compact bar and dual-ring minimization.
-- **Scheduled messages:** explicitly select a verifiable conversation for the current account and choose a local time or delay. Edit, pause, resume or cancel before queuing.
-- **Limit protection:** independent remaining thresholds pause Pacer's own pending sends when either is reached; recheck before resuming on recovery.
+- **Line up your next task:** schedule a message to a verifiable conversation even when usage is exhausted. Choose a local time after the estimated reset or a delay; edit, pause, resume or cancel before queueing.
+- **Usage at a glance:** five-hour and weekly remaining or used percentages, estimated resets and refresh state; expanded panel, compact bar and dual-ring minimization.
+- **Limit protection:** independent remaining thresholds pause Pacer’s not-yet-queued messages when either is reached or crossed; recheck after recovery.
 - **Message history:** account-scoped text, independent delivery/execution states, versions and attempt timeline. Queue acceptance is not completion.
 - **Floating controls:** drag, follow Codex, stay on top, choose themes and switch Chinese or English; restore a hidden window via the menu bar.
 
@@ -26,16 +26,18 @@ Codex Pacer is an independent floating utility for Codex desktop users on macOS.
 
 [Full UI walkthrough GIF (no message sent)](docs/public-media/06-window-walkthrough.gif) · [Settings, forms and complete screenshots](docs/MEDIA.md)
 
-## Get started
+## Get started: plan the next task for after usage recovers
 
 **0.1.0 source release · MIT License.** The source is available; no formally signed or notarized DMG is distributed at this time.
 
 Verified environment: Apple Silicon Mac, macOS 26.6.2; Codex desktop running and signed in from the standard Applications location. Pacer must verify current identity and both usage windows. Other macOS versions, Intel, Windows, Linux and compatibility with all Codex versions remain unverified.
 
 1. Build locally on Apple Silicon macOS using the steps below. See [release preparation](docs/RELEASE.md) for the distinction between local builds and binary distribution.
-2. Open Codex, sign in and wait for Pacer to verify usage.
-3. Expand the window, choose **New scheduled message**, select a conversation, time and text; acknowledge the native queue explanation on first submission.
-4. Keep the Mac awake and both apps running; follow the pending list and history.
+2. Suppose your five-hour allowance is exhausted and Pacer shows an estimated reset at 9:00 PM (example). Verify the current account and usage.
+3. Choose **New scheduled message**, select an existing conversation and write the next task, such as “Continue the remaining tests.” Choose 9:05 PM as the scheduled local time, acknowledge the native queue explanation and save.
+4. Optionally enable limit protection and set the two remaining thresholds. Keep the Mac awake and both apps running. If usage is still insufficient or protection is active at the scheduled time, the message waits; it is queued only after recovery and other checks pass.
+
+This schedules a time after the estimated reset; it is not a true reset-event trigger. Waiting for limits or protection during normal online checks does not consume the missed-send allowance. If Pacer misses checks for more than one hour in total after the deadline, reschedule the message.
 
 [Complete user guide and FAQ](docs/USER_GUIDE.en.md)
 
