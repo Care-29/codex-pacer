@@ -63,6 +63,10 @@ The diagram describes the current `main` source. The published v0.1.0 DMG still 
 
 These local interfaces are not stable public APIs and may change with Codex updates. Submission is attempted only with verifiable identity, quota, target and prior attempt evidence. Queued messages may wait until their original conversation is opened. Queue acceptance does not guarantee model execution, replies, precise timing or unattended operation. Genuine reset-event triggers, native interruption and automatic conversation creation are not supported in ordinary mode. Pacer cannot send when exited, asleep, identity mismatches or usage is stale. Ambiguous delivery is not automatically replayed.
 
+## Performance
+
+On Apple M4 / macOS 26.6.2, published v0.1.0 used a median 96 MiB main-process RSS and 4.2% of one logical CPU core during synthetic UI operations. A 1,000-task synthetic scheduler tick took 6.35 ms median (8.86 ms p95). The unreleased RPC-first candidate completed the same smoke scenarios with similar observed timing. These are **not whole-app or long-idle totals**; see the [repeatable performance report](docs/PERFORMANCE.en.md) for versioned measurements, scope and limitations.
+
 ## Build from source
 
 On Apple Silicon macOS, install Xcode Command Line Tools, Rust/Cargo, Node.js and Python 3.11+ (`tomllib` is required by the release script). Node 22 and Rust 1.100 were used locally; minimum versions and clean-machine setup remain unverified.

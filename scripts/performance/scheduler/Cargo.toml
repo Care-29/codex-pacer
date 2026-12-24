@@ -1,0 +1,6 @@
+[package]
+name = "pacer-perf-fixture"
+version = "0.0.0"
+edition = "2021"
+[dependencies]
+codex-pacer-core = { path = "../../../src-tauri" }
