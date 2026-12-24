@@ -52,6 +52,7 @@ export function DateTimePicker({ value, onChange, step = '1', disabled = false, 
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
+        e.stopPropagation();
         setOpen(false);
         triggerRef.current?.focus();
       }

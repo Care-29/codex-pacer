@@ -14,9 +14,9 @@ export async function checkPanel(view: LiveView) {
   }
   const find = (name: string) =>
     Array.from(document.querySelectorAll('button')).find((b) => b.textContent === name);
-  const until = async (test: () => boolean) => {
+  const until = async (test: () => boolean | Promise<boolean>) => {
     for (let i = 0; i < 100; i++) {
-      if (test()) return;
+      if (await test()) return;
       await new Promise((resolve) => setTimeout(resolve, 35));
     }
     throw Error('panel');
@@ -25,8 +25,11 @@ export async function checkPanel(view: LiveView) {
   await until(() => !!document.querySelector('.compose textarea')).catch(() => {
     throw Error('early_add');
   });
-  find('取消编辑')!.click();
-  await until(() => !!find('＋ 新建定时消息'));
+  if (!document.querySelector('.app-header')) throw Error('header_hidden');
+  if (await invoke<boolean>('panel_add_enabled')) throw Error('duplicate_add_enabled');
+  find('← 返回主页')!.click();
+  await until(() => !!find('＋ 新建定时消息') && !document.querySelector('.compose textarea'));
+  await until(async () => await invoke<boolean>('panel_add_enabled'));
   await invoke('panel_press_add');
   await until(() => !!document.querySelector('.compose textarea'));
   await until(() => document.activeElement === document.querySelector('.compose textarea'));
@@ -94,8 +97,48 @@ export async function checkPanel(view: LiveView) {
     document.querySelector<HTMLTextAreaElement>('.compose textarea')?.value !== 'synthetic panel preview'
   )
     throw Error('lost_draft');
-  await invoke('panel_press_add');
-  await until(() => document.activeElement === document.querySelector('.compose textarea'));
+  if (await invoke<boolean>('panel_add_enabled')) throw Error('duplicate_add_dirty');
+  // Esc closes open popovers before navigating back from the form.
+  const themeBtn = document.querySelector<HTMLButtonElement>('.theme-trigger')!;
+  themeBtn.click();
+  await until(() => !!document.querySelector('.theme-popover'));
+  Array.from(document.querySelectorAll<HTMLButtonElement>('.theme-popover .theme-item'))
+    .find((b) => b.textContent?.includes('暖白小机器人'))!
+    .click();
+  await until(() => !document.querySelector('.theme-popover') && document.documentElement.dataset.theme === 'paper-bot');
+  themeBtn.click();
+  await until(() => !!document.querySelector('.theme-popover'));
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await until(() => !document.querySelector('.theme-popover') && !!document.querySelector('.compose textarea') && !document.querySelector('.discard-bar'));
+  themeBtn.click();
+  await until(() => !!document.querySelector('.theme-popover'));
+  Array.from(document.querySelectorAll<HTMLButtonElement>('.theme-popover .theme-item'))
+    .find((b) => b.textContent?.includes('像素小怪兽'))!
+    .click();
+  await until(() => !document.querySelector('.theme-popover') && document.documentElement.dataset.theme === 'pixel-monster');
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await until(() => !!document.querySelector('.discard-bar'));
+  find('保留草稿并返回')!.click();
+  await until(() => !!find('＋ 新建定时消息') && !!document.querySelector('.draft-badge'));
+  find('＋ 新建定时消息')!.click();
+  await until(
+    () =>
+      document.querySelector<HTMLTextAreaElement>('.compose textarea')?.value === 'synthetic panel preview' &&
+      !!consent()?.checked &&
+      document.activeElement === document.querySelector('.compose textarea'),
+  );
+  // Also test discarding a dirty draft cleanly clears it.
+  find('← 返回主页')!.click();
+  await until(() => !!document.querySelector('.discard-bar'));
+  find('放弃并清空')!.click();
+  await until(() => !!find('＋ 新建定时消息') && !document.querySelector('.draft-badge'));
+  find('＋ 新建定时消息')!.click();
+  await until(() => document.querySelector<HTMLTextAreaElement>('.compose textarea')?.value === '');
+  fill();
+  find('30 分钟')!.click();
+  await until(() => !!consent());
+  consent()!.click();
+  await until(() => send()?.disabled === false);
   // Simulate only the successful IPC response. Rust separately tests actual DB commits.
   const original = live.save;
   const acknowledgements: boolean[] = [];
@@ -124,13 +167,20 @@ export async function checkPanel(view: LiveView) {
   } finally {
     live.save = original;
   }
+  find('← 返回主页')!.click();
+  await until(() => !!find('＋ 新建定时消息'));
+  await until(async () => await invoke<boolean>('panel_add_enabled'));
   await invoke('panel_press_add');
   await until(() => !!document.querySelector('.compose textarea'));
   await waitWindow('panel_is_front', 'panel_first_focus');
+  find('← 返回主页')!.click();
+  await until(() => !!find('＋ 新建定时消息'));
   await invoke('panel_check_minimize', { hide: true });
   if (await invoke<boolean>('panel_is_front')) throw Error('hide');
   await invoke('panel_press_add');
   await waitWindow('panel_is_front', 'panel_after_hide');
+  find('← 返回主页')!.click();
+  await until(() => !!find('＋ 新建定时消息'));
   await invoke('panel_check_minimize', { hide: false });
   await waitWindow('panel_check_minimized');
   await invoke('panel_press_add');

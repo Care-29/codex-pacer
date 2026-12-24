@@ -68,6 +68,7 @@ export async function smoke(ep:string){
   Array.from(document.querySelectorAll<HTMLButtonElement>('.theme-popover .theme-item')).find(b=>b.textContent?.includes(name))!.click();
   await until(async()=>!document.querySelector('.theme-popover')&&themeBtn.textContent?.includes(name)===true,'theme switch '+name);
  }
+ if(Array.from(document.querySelectorAll('.settings-group summary')).some(el=>el.textContent?.includes('界面主题')))throw Error('duplicate theme settings block');
  selector.value='at';selector.dispatchEvent(new Event('change',{bubbles:true}));
  await until(async()=>!!document.querySelector('.dt-trigger'),'dt trigger');
  document.querySelector<HTMLButtonElement>('.dt-trigger')!.click();

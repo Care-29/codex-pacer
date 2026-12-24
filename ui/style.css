@@ -1950,25 +1950,208 @@ details p {
   }
 }
 
-/* Capsule Editing Mode (416x548): native header already renders both balances. */
-.live.editing .app-header,
-.live.editing .balances {
-  display: none;
-}
-
-.live.editing {
+/* Capsule Panel Layout (416x548): keep header stable across Home and Compose. */
+.live {
   padding: 14px 10px 20px 16px;
 }
 
-.live.editing .heading {
-  margin-top: 0;
+.live .app-header {
+  padding-bottom: 10px;
 }
 
-.live.editing .compose {
+.panel-stage {
+  position: relative;
+  overflow-x: hidden;
+  min-height: 0;
+}
+
+.panel-pane {
+  will-change: transform, opacity;
+}
+
+.panel-pane.is-hidden {
+  display: none;
+}
+
+.panel-pane.is-leaving-enter,
+.panel-pane.is-leaving-back {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+}
+
+.panel-pane.is-entering {
+  animation: pacerEnterRight 0.21s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.panel-pane.is-leaving-enter {
+  animation: pacerLeaveLeft 0.19s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.panel-pane.is-entering-back {
+  animation: pacerEnterLeft 0.21s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.panel-pane.is-leaving-back {
+  animation: pacerLeaveRight 0.19s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes pacerEnterRight {
+  from {
+    opacity: 0;
+    transform: translate3d(20px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes pacerLeaveLeft {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(-16px, 0, 0);
+  }
+}
+
+@keyframes pacerEnterLeft {
+  from {
+    opacity: 0;
+    transform: translate3d(-16px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes pacerLeaveRight {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(20px, 0, 0);
+  }
+}
+
+.home-pane > .balances {
+  margin-top: 2px;
+}
+
+.home-heading-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
 }
 
-.live.editing .compose-grid {
+.draft-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 580;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-border);
+}
+
+.compose-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 2px 0 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.compose-nav-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.btn-back {
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 560;
+  background: var(--bg-subtle);
+  border: var(--border-w) solid var(--border);
+  color: var(--text-primary);
+  border-radius: var(--radius-control);
+}
+
+.btn-back:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+
+.compose-title {
+  font-size: 15.5px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  margin: 0;
+  white-space: nowrap;
+}
+
+.compose-kbd-hint {
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+}
+
+.discard-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 0 0 10px;
+  padding: 9px 11px;
+  border-radius: var(--radius-control);
+  background: var(--amber-soft);
+  border: var(--border-w) solid var(--amber-border);
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.discard-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.discard-actions button {
+  padding: 4px 9px;
+  font-size: 12px;
+}
+
+.compose-ghost {
+  min-height: 280px;
+  opacity: 0.72;
+}
+
+.live .compose {
+  min-width: 0;
+}
+
+.live .compose-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 

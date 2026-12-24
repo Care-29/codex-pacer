@@ -7,7 +7,7 @@ import { Select } from './Select';
 import { DateTimePicker } from './DateTimePicker';
 import { MascotLogo } from './MascotLogo';
 import { QuotaBar } from './QuotaBar';
-import { ThemeHeaderControl, ThemeSettingsBlock } from './ThemeSwitcher';
+import { ThemeHeaderControl } from './ThemeSwitcher';
 import { useTheme, type ThemeSpec } from './themes';
 import { threadDirectory, type Project, type Thread } from './threadDirectory';
 
@@ -184,23 +184,70 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
     [note, N] = useState('');
   const [project, P] = useState(''),
     [action, A] = useState<{ t: Task; ack?: string } | null>(null);
+  const [preserved, setPreserved] = useState<{
+    draft: Draft;
+    project: string;
+    acknowledged: boolean;
+    initial: Draft;
+  } | null>(null);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [navPhase, setNavPhase] = useState<'idle' | 'entering' | 'returning'>('idle');
+  const [leavingCompose, setLeavingCompose] = useState<{ title: string } | null>(null);
+  const initialDraftRef = useRef<Draft | null>(null);
+  const navTimerRef = useRef<number | null>(null);
+  const homeNewBtnRef = useRef<HTMLButtonElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const inFlight = useRef(false);
   // LivePanel is keyed by binding epoch. Bridge the refresh after a successful save.
   const needsConsent = !v.queue_accepted && !savedHere;
   const ready = s.mode === 'Ready' && !!v.quota;
-  const [focusRequest, focusEditor] = useState(0);
+  const [focusTarget, setFocusTarget] = useState<{ kind: 'editor' | 'home'; seq: number }>({ kind: 'editor', seq: 0 });
+  const prefersReducedMotion = () =>
+    typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+  const scheduleFocus = (kind: 'editor' | 'home', delayMs: number) => {
+    window.setTimeout(() => {
+      setFocusTarget((prev) => ({ kind, seq: prev.seq + 1 }));
+    }, delayMs);
+  };
+
+  const beginTransition = (phase: 'entering' | 'returning', target: 'editor' | 'home' | null) => {
+    if (navTimerRef.current !== null) {
+      window.clearTimeout(navTimerRef.current);
+      navTimerRef.current = null;
+    }
+    const reduced = prefersReducedMotion();
+    if (reduced) {
+      setNavPhase('idle');
+      setLeavingCompose(null);
+      if (target) requestAnimationFrame(() => setFocusTarget((prev) => ({ kind: target, seq: prev.seq + 1 })));
+      return;
+    }
+    setNavPhase(phase);
+    if (target) scheduleFocus(target, 215);
+    navTimerRef.current = window.setTimeout(() => {
+      navTimerRef.current = null;
+      setNavPhase('idle');
+      setLeavingCompose(null);
+    }, 215);
+  };
+
   useLayoutEffect(() => {
-    if (!focusRequest) return;
+    if (!focusTarget.seq) return;
+    if (focusTarget.kind === 'home') {
+      const btn = homeNewBtnRef.current;
+      if (btn && btn.isConnected) btn.focus({ preventScroll: true });
+      return;
+    }
     const field = textarea.current;
     if (!field) return;
-    field.focus();
+    field.focus({ preventScroll: true });
     field.scrollIntoView({ block: 'nearest' });
     // An inactive WebView may receive the navigation before AppKit grants
     // keyboard focus. Retry on activation without stealing it from a control.
     const focus = () => {
       if (field.isConnected && (document.activeElement === document.body || document.activeElement === field)) {
-        field.focus();
+        field.focus({ preventScroll: true });
       }
     };
     const frame = requestAnimationFrame(focus);
@@ -209,22 +256,56 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
       cancelAnimationFrame(frame);
       window.removeEventListener('focus', focus);
     };
-  }, [focusRequest]);
-  const open = (quick = false) => {
+  }, [focusTarget]);
+
+  useEffect(() => {
+    void invoke('set_panel_editing', { editing: !!draft }).catch(() => {});
+  }, [!!draft]);
+
+  useEffect(
+    () => () => {
+      if (navTimerRef.current !== null) window.clearTimeout(navTimerRef.current);
+      void invoke('set_panel_editing', { editing: false }).catch(() => {});
+    },
+    [],
+  );
+
+  const openCompose = (quick = false) => {
     if (!ready || inFlight.current) return;
-    D((prev) => prev ?? { ...blank(), body: quick ? '继续' : '' });
     N('');
     A(null);
-    focusEditor((n) => n + 1);
+    setConfirmDiscard(false);
+    setLeavingCompose(null);
+    if (draft) {
+      if (quick && !draft.body.trim()) D({ ...draft, body: '继续' });
+      setFocusTarget((prev) => ({ kind: 'editor', seq: prev.seq + 1 }));
+      return;
+    }
+    if (preserved && !quick) {
+      initialDraftRef.current = preserved.initial;
+      D(preserved.draft);
+      P(preserved.project);
+      acknowledge(preserved.acknowledged);
+      setPreserved(null);
+    } else {
+      const base = blank();
+      initialDraftRef.current = base;
+      D({ ...base, body: quick ? '继续' : '' });
+      P('');
+      acknowledge(false);
+      if (quick) setPreserved(null);
+    }
+    beginTransition('entering', 'editor');
   };
   useEffect(() => {
-    const listener = (e: Event) => open((e as CustomEvent<boolean>).detail);
+    const listener = (e: Event) => openCompose((e as CustomEvent<boolean>).detail);
     window.addEventListener('pacer-new-draft', listener);
     return () => window.removeEventListener('pacer-new-draft', listener);
-  }, [ready]);
+  }, [ready, draft, preserved]);
   const patch = (x: Partial<Draft>) => {
     if (draft) D({ ...draft, ...x });
     N('');
+    if (confirmDiscard) setConfirmDiscard(false);
   };
   const { projects, groups, labels } = useMemo(
     () => threadDirectory(v.projects ?? [], v.threads),
@@ -239,12 +320,78 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
     : selectedProject?.id.startsWith('chatgpt:')
       ? 'ChatGPT 项目暂不支持定时发送'
       : '暂无可选的 Codex 对话';
-  const close = () => {
+  const isDirty = useMemo(() => {
+    if (!draft) return false;
+    const base = initialDraftRef.current ?? blank();
+    if (draft.version !== null) {
+      return (
+        draft.body !== base.body ||
+        draft.target !== base.target ||
+        draft.fixed !== base.fixed ||
+        draft.date !== base.date ||
+        draft.minutes !== base.minutes ||
+        draft.unit !== base.unit
+      );
+    }
+    return (
+      draft.body.trim().length > 0 ||
+      draft.target !== '' ||
+      project !== '' ||
+      draft.fixed ||
+      draft.date !== '' ||
+      draft.minutes !== '15' ||
+      draft.unit !== 60 ||
+      acknowledged
+    );
+  }, [draft, project, acknowledged]);
+
+  const leaveCompose = (mode: 'keep' | 'discard', focusHome = true) => {
+    if (!draft) return;
+    setLeavingCompose({ title: draft.version ? '重新安排' : '新建定时消息' });
+    if (mode === 'keep') {
+      setPreserved({
+        draft,
+        project,
+        acknowledged,
+        initial: initialDraftRef.current ?? blank(),
+      });
+    } else {
+      setPreserved(null);
+    }
+    initialDraftRef.current = null;
     D(null);
     acknowledge(false);
     P('');
     N('');
+    setConfirmDiscard(false);
+    beginTransition('returning', focusHome ? 'home' : null);
   };
+
+  const requestBack = () => {
+    if (!draft || busy) return;
+    if (!isDirty) {
+      leaveCompose('discard', true);
+      return;
+    }
+    setConfirmDiscard(true);
+  };
+
+  useEffect(() => {
+    if (!draft) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+      if (document.querySelector('.theme-popover, .dt-sheet, .select-menu')) return;
+      e.preventDefault();
+      if (confirmDiscard) {
+        setConfirmDiscard(false);
+        textarea.current?.focus({ preventScroll: true });
+        return;
+      }
+      requestBack();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [draft, busy, isDirty, confirmDiscard, project, acknowledged]);
   const run = async (f: () => Promise<void | string>, msg = '') => {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -285,7 +432,7 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
         accept_queue: needsConsent && acknowledged,
       });
       setSavedHere(true);
-      close();
+      leaveCompose('discard', true);
       if (plans.some((p) => p.id === draft.id && p.paused)) return '已保存，任务仍处于暂停状态。';
       return '已安排，预计 ' + time(due) + ' 入队。';
     });
@@ -323,6 +470,16 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
       : ready
         ? '已连接 Codex'
         : (errors[v.status] ?? '正在核验当前账号…');
+  const homePaneClass = [
+    'panel-pane home-pane',
+    draft ? (navPhase === 'entering' ? 'is-leaving-enter' : 'is-hidden') : navPhase === 'returning' ? 'is-entering-back' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const composePaneClass = ['panel-pane compose-pane', navPhase === 'entering' ? 'is-entering' : '']
+    .filter(Boolean)
+    .join(' ');
+
   return (
     <main className={draft ? 'live editing' : 'live'}>
       <header className={`app-header ${theme.peeking ? 'has-peeking-cat' : ''}`}>
@@ -358,305 +515,367 @@ export function LivePanel({ s, plans, v, reload, power }: Props) {
           </button>
         </div>
       </header>
-      {q && (
-        <div className="balances">
-          <Quota label="5 小时" n={q.five} reset={q.five_reset} barStyle={theme.barStyle} />
-          <Quota label="本周" n={q.week} reset={q.week_reset} secondary barStyle={theme.barStyle} />
-        </div>
-      )}
-      {!ready && <p className="hint">登录状态和额度核验通过后即可选择对话。等待期间不会发送消息。</p>}
-      {exhausted && (
-        <p className="hint">
-          {q!.week <= 0 ? '每周' : '5 小时'}额度已耗尽，仍可安排消息。到点后会等待额度恢复。
-        </p>
-      )}
-      {!exhausted && blocked && (
-        <p className="hint">已达到保护阈值，暂停入队。可在下方「额度保护」查看设置。</p>
-      )}
-      {ready && errors[v.status] && <p className="hint">{errors[v.status]}</p>}
-      {v.received && (
-        <p className="success" role="status">
-          已确认 Codex 原生队列接收。是否开始执行请查看原对话。
-        </p>
-      )}
-      <div className="row heading">
-        <h1>
-          {draft ? (draft.version ? '重新安排' : '新建定时消息') : '定时消息'}
-        </h1>
-        {!draft && (
-          <button className="primary" disabled={!ready} onClick={() => open()}>
-            ＋ 新建定时消息
-          </button>
-        )}
-        {draft && (
-          <button disabled={busy} onClick={close}>
-            取消编辑
-          </button>
-        )}
-      </div>
-      {!draft && note && <p role="status">{note}</p>}
-      {draft && (
-        <fieldset disabled={busy} className="compose">
-          <div className="compose-grid">
-            <label>
-              项目
-              <Select
-                value={project}
-                disabled={!v.projects}
-                onChange={(e) => {
-                  P(e.target.value);
-                  patch({ target: '' });
-                }}
-              >
-                <option value="">{v.projects ? '全部项目' : '侧边栏暂不可用'}</option>
-                {project && !selectedProject && <option value={project} disabled>项目已移除</option>}
-                {Array.from(projects.values(), (p) => (
-                  <option key={p.id} value={p.id} title={p.tooltip} data-detail={p.detail}>
-                    {p.name}
-                  </option>
-                ))}
-              </Select>
-            </label>
-            <label>
-              目标对话
-              <Select value={draft.target} disabled={!hasThreads} onChange={(e) => patch({ target: e.target.value })}>
-                <option value="">{hasThreads ? '选择已有对话' : emptyHint}</option>
-                {target && !targetProject && <option value={target.id}>{target.title}</option>}
-                {Array.from(groups)
-                  .filter(([id, threads]) => threads.length && (!project || id === project))
-                  .map(([id, threads]) => (
-                    <optgroup key={id} label={projects.get(id)?.label} title={projects.get(id)?.tooltip}>
-                      {threads.map((t) => (
-                        <option key={t.id} value={t.id} title={labels.get(t.id)}>
-                          {labels.get(t.id)}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ))}
-              </Select>
-            </label>
-          </div>
-          {targetProject && !project && <small title={targetProject.tooltip}>{targetProject.label}</small>}
-          {draft.target && !target && <p role="alert">目标对话已失效，请重新选择。</p>}
-          <label>
-            消息内容
-            <textarea
-              ref={textarea}
-              rows={4}
-              value={draft.body}
-              placeholder="输入要定时发送给 Codex 的消息"
-              onChange={(e) => patch({ body: e.target.value })}
-            />
-          </label>
-          <div className="row segments">
-            {[15, 30, 60].map((m) => (
-              <button
-                key={m}
-                aria-pressed={!draft.fixed && draft.unit === 60 && draft.minutes === String(m)}
-                onClick={() => patch({ fixed: false, minutes: String(m), unit: 60 })}
-              >
-                {m === 60 ? '1 小时' : m + ' 分钟'}
-              </button>
-            ))}
-            <button aria-pressed={draft.fixed} onClick={() => patch({ fixed: true })}>
-              指定时间
-            </button>
-          </div>
-          {draft.fixed ? (
-            <label>
-              本地时间 · {Intl.DateTimeFormat().resolvedOptions().timeZone}
-              <DateTimePicker
-                aria-label="选择发送时间"
-                step="1"
-                value={draft.date}
-                onChange={(e) => patch({ date: e.target.value })}
-              />
-            </label>
-          ) : (
-            <div className="row duration">
-              <span>延后</span>
-              <input
-                aria-label="自定义时长"
-                type="number"
-                min="1"
-                value={draft.minutes}
-                onChange={(e) => patch({ minutes: e.target.value })}
-              />
-              <Select
-                size="sm"
-                aria-label="时长单位"
-                value={draft.unit}
-                onChange={(e) => patch({ unit: Number(e.target.value) })}
-              >
-                <option value={60}>分钟</option>
-                <option value={1}>秒</option>
-                <option value={3600}>小时</option>
-              </Select>
+      <div className="panel-stage">
+        <section className={homePaneClass} aria-hidden={!!draft}>
+          {q && (
+            <div className="balances">
+              <Quota label="5 小时" n={q.five} reset={q.five_reset} barStyle={theme.barStyle} />
+              <Quota label="本周" n={q.week} reset={q.week_reset} secondary barStyle={theme.barStyle} />
             </div>
           )}
-          {needsConsent && (
-            <label className="check-row">
-              <input
-                type="checkbox"
-                checked={acknowledged}
-                onChange={(e) => acknowledge(e.target.checked)}
-              />
-              <span>同意此账号的定时消息到点加入 Codex 原生队列。对话忙碌时也会排队，入队后可能无法撤回。</span>
-            </label>
+          {!ready && <p className="hint">登录状态和额度核验通过后即可选择对话。等待期间不会发送消息。</p>}
+          {exhausted && (
+            <p className="hint">
+              {q!.week <= 0 ? '每周' : '5 小时'}额度已耗尽，仍可安排消息。到点后会等待额度恢复。
+            </p>
           )}
-          {note && <p role="status">{note}</p>}
-          <button
-            className="primary wide"
-            disabled={!ready || busy || !target || !draft.body.trim() || (needsConsent && !acknowledged)}
-            onClick={schedule}
-          >
-            {busy ? '保存中…' : draft.version ? '保存修改' : '定时发送'}
-          </button>
-          <small>请保持 Pacer 和 Codex 运行。未加载的对话可能需要打开后才执行。</small>
-        </fieldset>
-      )}
-      {!draft && ready && !s.tasks.length && (
-        <div className="empty">
-          <div className="empty-icon" aria-hidden="true">
-            <svg
-              viewBox="0 0 24 24"
-              width="18"
-              height="18"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M22 2 11 13" />
-              <path d="m22 2-7 20-4-9-9-4Z" />
-            </svg>
+          {!exhausted && blocked && (
+            <p className="hint">已达到保护阈值，暂停入队。可在下方「额度保护」查看设置。</p>
+          )}
+          {ready && errors[v.status] && <p className="hint">{errors[v.status]}</p>}
+          {v.received && (
+            <p className="success" role="status">
+              已确认 Codex 原生队列接收。是否开始执行请查看原对话。
+            </p>
+          )}
+          <div className="row heading">
+            <div className="home-heading-title">
+              <h1>定时消息</h1>
+              {preserved && <span className="draft-badge">有草稿</span>}
+            </div>
+            <button ref={homeNewBtnRef} className="primary" disabled={!ready || !!draft} onClick={() => openCompose()}>
+              ＋ 新建定时消息
+            </button>
           </div>
-          <span>没有待发消息</span>
-          <small>选择对话，写好消息，再设定发送时间。</small>
-        </div>
-      )}
-      {!draft && s.tasks.length > 0 && (
-        <div className="task-group">
-          {s.tasks.map((t) => {
-            const p = plans.find((p) => p.id === t.id),
-              c = v.threads.find((c) => c.id === t.target),
-              group = c?.project ? projects.get(c.project) : undefined,
-              a = s.unresolved.find((a) => a.task === t.id),
-              sending = v.pending === t.id;
-            const label = sending
-              ? '正在核对并入队'
-              : a
-                ? '送达待确认'
-                : p?.paused
-                  ? '已暂停'
-                  : (reasons[v.reasons[t.id]] ?? '正在检查');
-            return (
-              <article key={t.id}>
-                <div className="task-head">
-                  <strong className="task-time">{p ? time(p.due) : '草稿'}</strong>
-                  <span className={statusTone(v.reasons[t.id], !!p?.paused, !!a, sending)}>{label}</span>
-                </div>
-                <div className="task-meta">
-                  {c ? (
-                    <span>
-                      {labels.get(c.id) ?? c.title}
-                      {group && <> · <span title={group.tooltip}>{group.label}</span></>}
-                    </span>
-                  ) : '目标待核实'}
-                </div>
-                <p className="task-preview">{t.preview}</p>
-                {a && !sending && <p className="hint">可能已经发出，请先核对原对话。不会自动重发。</p>}
-                {action?.t.id === t.id ? (
-                  <div role="alert">
-                    <span>{action.ack ? '确认已收到并清除本地任务？' : '确认删除这条定时消息？'}</span>
-                    <div className="row">
-                      <button
-                        className="primary"
-                        disabled={busy || sending}
-                        onClick={() =>
-                          void run(async () => {
-                            if (action.ack) await live.ack(s.epoch, action.ack);
-                            else await api.remove(s.epoch, action.t);
-                            A(null);
-                          }, '已移除')
-                        }
-                      >
-                        确认
-                      </button>
-                      <button onClick={() => A(null)}>返回</button>
+          {note && <p role="status">{note}</p>}
+          {ready && !s.tasks.length && (
+            <div className="empty">
+              <div className="empty-icon" aria-hidden="true">
+                <svg
+                  viewBox="0 0 24 24"
+                  width="18"
+                  height="18"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M22 2 11 13" />
+                  <path d="m22 2-7 20-4-9-9-4Z" />
+                </svg>
+              </div>
+              <span>没有待发消息</span>
+              <small>选择对话，写好消息，再设定发送时间。</small>
+            </div>
+          )}
+          {s.tasks.length > 0 && (
+            <div className="task-group">
+              {s.tasks.map((t) => {
+                const p = plans.find((p) => p.id === t.id),
+                  c = v.threads.find((c) => c.id === t.target),
+                  group = c?.project ? projects.get(c.project) : undefined,
+                  a = s.unresolved.find((a) => a.task === t.id),
+                  sending = v.pending === t.id;
+                const label = sending
+                  ? '正在核对并入队'
+                  : a
+                    ? '送达待确认'
+                    : p?.paused
+                      ? '已暂停'
+                      : (reasons[v.reasons[t.id]] ?? '正在检查');
+                return (
+                  <article key={t.id}>
+                    <div className="task-head">
+                      <strong className="task-time">{p ? time(p.due) : '草稿'}</strong>
+                      <span className={statusTone(v.reasons[t.id], !!p?.paused, !!a, sending)}>{label}</span>
                     </div>
-                  </div>
-                ) : (
-                  !sending && (
-                    <div className="task-actions">
-                      {a ? (
-                        <button className="primary" disabled={busy} onClick={() => A({ t, ack: a.id })}>
-                          已收到，移除
-                        </button>
-                      ) : (
-                        <>
+                    <div className="task-meta">
+                      {c ? (
+                        <span>
+                          {labels.get(c.id) ?? c.title}
+                          {group && <> · <span title={group.tooltip}>{group.label}</span></>}
+                        </span>
+                      ) : '目标待核实'}
+                    </div>
+                    <p className="task-preview">{t.preview}</p>
+                    {a && !sending && <p className="hint">可能已经发出，请先核对原对话。不会自动重发。</p>}
+                    {action?.t.id === t.id ? (
+                      <div role="alert">
+                        <span>{action.ack ? '确认已收到并清除本地任务？' : '确认删除这条定时消息？'}</span>
+                        <div className="row">
                           <button
-                            disabled={busy}
+                            className="primary"
+                            disabled={busy || sending}
                             onClick={() =>
                               void run(async () => {
-                                const body = await api.body(s.epoch, t.id);
-                                D({
-                                  ...blank(),
-                                  id: t.id,
-                                  version: t.version,
-                                  target: t.target,
-                                  body,
-                                  fixed: true,
-                                  date: p ? localInput(p.due) : '',
-                                });
-                              }, '')
+                                if (action.ack) await live.ack(s.epoch, action.ack);
+                                else await api.remove(s.epoch, action.t);
+                                A(null);
+                              }, '已移除')
                             }
                           >
-                            编辑时间或内容
+                            确认
                           </button>
-                          {p && (
-                            <button
-                              disabled={busy}
-                              onClick={() =>
-                                void run(
-                                  () => plansApi.pause(s.epoch, t, !p.paused),
-                                  p.paused ? '已恢复' : '已暂停',
-                                )
-                              }
-                            >
-                              {p.paused ? '恢复' : '暂停'}
+                          <button onClick={() => A(null)}>返回</button>
+                        </div>
+                      </div>
+                    ) : (
+                      !sending && (
+                        <div className="task-actions">
+                          {a ? (
+                            <button className="primary" disabled={busy} onClick={() => A({ t, ack: a.id })}>
+                              已收到，移除
                             </button>
+                          ) : (
+                            <>
+                              <button
+                                disabled={busy}
+                                onClick={() =>
+                                  void run(async () => {
+                                    const body = await api.body(s.epoch, t.id);
+                                    const next: Draft = {
+                                      ...blank(),
+                                      id: t.id,
+                                      version: t.version,
+                                      target: t.target,
+                                      body,
+                                      fixed: true,
+                                      date: p ? localInput(p.due) : '',
+                                    };
+                                    initialDraftRef.current = next;
+                                    D(next);
+                                    P('');
+                                    acknowledge(false);
+                                    setConfirmDiscard(false);
+                                    setPreserved(null);
+                                    beginTransition('entering', 'editor');
+                                  }, '')
+                                }
+                              >
+                                编辑时间或内容
+                              </button>
+                              {p && (
+                                <button
+                                  disabled={busy}
+                                  onClick={() =>
+                                    void run(
+                                      () => plansApi.pause(s.epoch, t, !p.paused),
+                                      p.paused ? '已恢复' : '已暂停',
+                                    )
+                                  }
+                                >
+                                  {p.paused ? '恢复' : '暂停'}
+                                </button>
+                              )}
+                              <button className="btn-ghost btn-danger" disabled={busy} onClick={() => A({ t })}>
+                                取消任务
+                              </button>
+                            </>
                           )}
-                          <button className="btn-ghost btn-danger" disabled={busy} onClick={() => A({ t })}>
-                            取消任务
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  )
-                )}
-              </article>
-            );
-          })}
-        </div>
-      )}
-      {!draft && (
-        <footer>
-          <div className="settings-group">
-            <ThemeSettingsBlock />
-            {ready && <Limits key={v.revision} v={v} epoch={s.epoch} done={reload} />}
-            <CapsuleControls />
-            {power && <div className="power-card">{power}</div>}
-          </div>
-          {q && (
-            <small className="foot-meta">
-              额度更新于 {time(q.at)} · 仅保护 Pacer 新发送的消息
-            </small>
+                        </div>
+                      )
+                    )}
+                  </article>
+                );
+              })}
+            </div>
           )}
-        </footer>
-      )}
-      {draft && <CapsuleControls />}
+          <footer>
+            <div className="settings-group">
+              {ready && <Limits key={v.revision} v={v} epoch={s.epoch} done={reload} />}
+              <CapsuleControls />
+              {power && <div className="power-card">{power}</div>}
+            </div>
+            {q && (
+              <small className="foot-meta">
+                额度更新于 {time(q.at)} · 仅保护 Pacer 新发送的消息
+              </small>
+            )}
+          </footer>
+        </section>
+
+        {!draft && navPhase === 'returning' && leavingCompose && (
+          <section className="panel-pane compose-pane is-leaving-back" aria-hidden="true">
+            <div className="compose-nav">
+              <div className="compose-nav-left">
+                <button type="button" className="btn-back" tabIndex={-1}>
+                  ← 返回主页
+                </button>
+                <h1 className="compose-title">{leavingCompose.title}</h1>
+              </div>
+              <span className="compose-kbd-hint">Esc</span>
+            </div>
+            <div className="compose compose-ghost" />
+          </section>
+        )}
+
+        {draft && (
+          <section className={composePaneClass} aria-label={draft.version ? '重新安排' : '新建定时消息'}>
+            <div className="compose-nav">
+              <div className="compose-nav-left">
+                <button type="button" className="btn-back" disabled={busy} onClick={requestBack}>
+                  ← 返回主页
+                </button>
+                <h1 className="compose-title">{draft.version ? '重新安排' : '新建定时消息'}</h1>
+              </div>
+              <span className="compose-kbd-hint">Esc</span>
+            </div>
+            {confirmDiscard && (
+              <div className="discard-bar" role="alertdialog" aria-label="未保存内容确认">
+                <span>有未保存的编辑内容</span>
+                <div className="discard-actions">
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={busy}
+                    onClick={() => leaveCompose('keep', true)}
+                  >
+                    保留草稿并返回
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-danger"
+                    disabled={busy}
+                    onClick={() => leaveCompose('discard', true)}
+                  >
+                    放弃并清空
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    disabled={busy}
+                    onClick={() => {
+                      setConfirmDiscard(false);
+                      textarea.current?.focus({ preventScroll: true });
+                    }}
+                  >
+                    继续编辑
+                  </button>
+                </div>
+              </div>
+            )}
+            <fieldset disabled={busy} className="compose">
+              <div className="compose-grid">
+                <label>
+                  项目
+                  <Select
+                    value={project}
+                    disabled={!v.projects}
+                    onChange={(e) => {
+                      P(e.target.value);
+                      patch({ target: '' });
+                    }}
+                  >
+                    <option value="">{v.projects ? '全部项目' : '侧边栏暂不可用'}</option>
+                    {project && !selectedProject && <option value={project} disabled>项目已移除</option>}
+                    {Array.from(projects.values(), (p) => (
+                      <option key={p.id} value={p.id} title={p.tooltip} data-detail={p.detail}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </Select>
+                </label>
+                <label>
+                  目标对话
+                  <Select value={draft.target} disabled={!hasThreads} onChange={(e) => patch({ target: e.target.value })}>
+                    <option value="">{hasThreads ? '选择已有对话' : emptyHint}</option>
+                    {target && !targetProject && <option value={target.id}>{target.title}</option>}
+                    {Array.from(groups)
+                      .filter(([id, threads]) => threads.length && (!project || id === project))
+                      .map(([id, threads]) => (
+                        <optgroup key={id} label={projects.get(id)?.label} title={projects.get(id)?.tooltip}>
+                          {threads.map((t) => (
+                            <option key={t.id} value={t.id} title={labels.get(t.id)}>
+                              {labels.get(t.id)}
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))}
+                  </Select>
+                </label>
+              </div>
+              {targetProject && !project && <small title={targetProject.tooltip}>{targetProject.label}</small>}
+              {draft.target && !target && <p role="alert">目标对话已失效，请重新选择。</p>}
+              <label>
+                消息内容
+                <textarea
+                  ref={textarea}
+                  rows={4}
+                  value={draft.body}
+                  placeholder="输入要定时发送给 Codex 的消息"
+                  onChange={(e) => patch({ body: e.target.value })}
+                />
+              </label>
+              <div className="row segments">
+                {[15, 30, 60].map((m) => (
+                  <button
+                    key={m}
+                    aria-pressed={!draft.fixed && draft.unit === 60 && draft.minutes === String(m)}
+                    onClick={() => patch({ fixed: false, minutes: String(m), unit: 60 })}
+                  >
+                    {m === 60 ? '1 小时' : m + ' 分钟'}
+                  </button>
+                ))}
+                <button aria-pressed={draft.fixed} onClick={() => patch({ fixed: true })}>
+                  指定时间
+                </button>
+              </div>
+              {draft.fixed ? (
+                <label>
+                  本地时间 · {Intl.DateTimeFormat().resolvedOptions().timeZone}
+                  <DateTimePicker
+                    aria-label="选择发送时间"
+                    step="1"
+                    value={draft.date}
+                    onChange={(e) => patch({ date: e.target.value })}
+                  />
+                </label>
+              ) : (
+                <div className="row duration">
+                  <span>延后</span>
+                  <input
+                    aria-label="自定义时长"
+                    type="number"
+                    min="1"
+                    value={draft.minutes}
+                    onChange={(e) => patch({ minutes: e.target.value })}
+                  />
+                  <Select
+                    size="sm"
+                    aria-label="时长单位"
+                    value={draft.unit}
+                    onChange={(e) => patch({ unit: Number(e.target.value) })}
+                  >
+                    <option value={60}>分钟</option>
+                    <option value={1}>秒</option>
+                    <option value={3600}>小时</option>
+                  </Select>
+                </div>
+              )}
+              {needsConsent && (
+                <label className="check-row">
+                  <input
+                    type="checkbox"
+                    checked={acknowledged}
+                    onChange={(e) => acknowledge(e.target.checked)}
+                  />
+                  <span>同意此账号的定时消息到点加入 Codex 原生队列。对话忙碌时也会排队，入队后可能无法撤回。</span>
+                </label>
+              )}
+              {note && <p role="status">{note}</p>}
+              <button
+                className="primary wide"
+                disabled={!ready || busy || !target || !draft.body.trim() || (needsConsent && !acknowledged)}
+                onClick={schedule}
+              >
+                {busy ? '保存中…' : draft.version ? '保存修改' : '定时发送'}
+              </button>
+              <small>请保持 Pacer 和 Codex 运行。未加载的对话可能需要打开后才执行。</small>
+            </fieldset>
+          </section>
+        )}
+      </div>
     </main>
   );
 }

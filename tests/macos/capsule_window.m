@@ -300,8 +300,8 @@ int main(void) {
             NSRect dest = docked(host.frame, panel.frame.size, (PacerAnchor){edge,.32,0});
             CGFloat dy = edge==1 ? -8 : 8;
             drag(edge==1 ? knob : summary, NSOffsetRect(dest,0,dy).origin);
-            assert(anchor.edge == edge && fabs(anchor.ratio-.32)<.01);
-            assert(NSEqualRects(panel.frame,NSOffsetRect(dest,0,dy)));
+            assert(anchor.edge == edge && fabs(anchor.ratio-.32)<.01 && anchor.offsetY == 0);
+            assert(NSEqualRects(panel.frame,dest));
             checkDock(host);
             CGFloat ratio = anchor.ratio;
             NSRect dock = panel.frame;
@@ -317,6 +317,15 @@ int main(void) {
             assert(!expanded && !plus.hidden && anchor.ratio==ratio);
             checkDock(host);
         }
+        // Outside bottom edge (-8pt outside) must NOT magnetically snap inside; inner past snapRange (-26pt) detaches.
+        NSRect bottomDest = docked(host.frame, panel.frame.size, (PacerAnchor){3,.5,0});
+        drag(summary, NSOffsetRect(bottomDest, 0, -8).origin);
+        assert(anchor.edge == 3 && fabs(anchor.offsetY + 8) < 0.5 && NSEqualRects(panel.frame, NSOffsetRect(bottomDest, 0, -8)));
+        NSRect topDest = docked(host.frame, panel.frame.size, (PacerAnchor){1,.5,0});
+        drag(knob, NSOffsetRect(topDest, 0, -26).origin);
+        assert(!anchor.edge);
+        drag(knob, NSOffsetRect(topDest, 0, -10).origin);
+        assert(anchor.edge == 1 && anchor.offsetY == 0 && NSEqualRects(panel.frame, topDest));
         [followItem.target menu:followItem];
         assert(!anchor.edge);
         // Upper half relative to host -> expands downward; lower half -> expands upward

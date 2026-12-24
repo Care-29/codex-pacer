@@ -421,6 +421,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             capsule::take_panel_action,
+            capsule::set_panel_editing,
+            capsule::panel_add_enabled,
             capsule::panel_check_minimized,
             capsule::panel_check_minimize,
             capsule::panel_press_add,

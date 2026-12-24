@@ -109,3 +109,16 @@ static NSRect usableHost(NSRect host) {
     }
     return best;
 }
+static NSRect screenForHost(NSRect host) {
+    NSRect best = NSZeroRect;
+    CGFloat area = 0;
+    for (NSScreen *screen in NSScreen.screens) {
+        NSRect part = NSIntersectionRect(host, screen.frame);
+        CGFloat candidate = NSWidth(part) * NSHeight(part);
+        if (candidate > area) {
+            area = candidate;
+            best = screen.frame;
+        }
+    }
+    return best;
+}

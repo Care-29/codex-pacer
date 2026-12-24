@@ -13,7 +13,7 @@ import { Usage } from './Usage';
 import { usageApi } from './ipc';
 import { LivePanel, live, type LiveView } from './LivePanel';
 import { MascotLogo } from './MascotLogo';
-import { ThemeHeaderControl, ThemeSettingsBlock } from './ThemeSwitcher';
+import { ThemeHeaderControl } from './ThemeSwitcher';
 import { initTheme, useTheme } from './themes';
 import './style.css';
 
@@ -296,7 +296,6 @@ function App() {
       <small className="mt-3">隔离模拟工作区 · 只在 Pacer 本机处理，不会操作 Codex。</small>
 
       <div className="settings-group mt-3">
-        <ThemeSettingsBlock />
         <CapsuleControls />
         {idle && (
           <div className="power-card">

@@ -30,7 +30,17 @@ int main(void){@autoreleasepool{[NSApplication sharedApplication];
  updateResetDetail(now);
  assert(detail.intrinsicContentSize.width <= NSWidth(detail.frame));
  assert(NSWidth(detail.frame) <= 360 - 20);
- [plus performClick:nil];assert(opened==1);[summary performClick:nil];assert(opened==0);
+ [plus performClick:nil];assert(opened==1);
+ assert([plus isKindOfClass:PacerButton.class] && ((PacerButton *)plus).enableFeedback && ((PacerButton *)plus).accentFlashOnClick);
+ assert([panel.contentView hitTest:NSMakePoint(NSMidX(plus.frame), NSMidY(plus.frame))] == plus);
+ expanded = YES; editingCompose = YES; renderCurrent();
+ assert(PacerAddEnabled() == 0 && !plus.enabled && !plus.hidden);
+ expanded = NO; renderCurrent();
+ assert(PacerAddEnabled() == 1 && plus.enabled);
+ expanded = YES; editingCompose = NO; renderCurrent();
+ assert(PacerAddEnabled() == 1 && plus.enabled);
+ expanded = NO; renderCurrent();
+ [summary performClick:nil];assert(opened==0);
  PacerCapsuleSet(0);assert(plus.hidden&&detail.hidden);data.five=-1;render();assert([summary.title containsString:@"未知"]);
  NSDictionary *(^row)(CGFloat,CGFloat)=^NSDictionary *(CGFloat w,CGFloat h) {
    return @{(id)kCGWindowOwnerPID:@42,(id)kCGWindowLayer:@0,(id)kCGWindowNumber:@((int)w),
@@ -72,6 +82,11 @@ int main(void){@autoreleasepool{[NSApplication sharedApplication];
     PacerAnchor snap = nearestEdge(host,drop);
     assert(snap.edge == 1 && NSEqualRects(drop,docked(host,drop.size,snap)));
  }
+ assert(innerEdgeSnap(host, NSOffsetRect(edgeBar, 0, 14), NULL, 0) == 0);
+ assert(innerEdgeSnap(host, NSOffsetRect(edgeBar, 0, -10), NULL, 0) == 1);
+ assert(innerEdgeSnap(host, NSOffsetRect(edgeBar, 0, -19), NULL, 0) == 0);
+ assert(innerEdgeSnap(host, NSOffsetRect(edgeBar, 0, -19), NULL, 1) == 1);
+ assert(innerEdgeSnap(host, NSOffsetRect(edgeBar, 0, -21), NULL, 1) == 0);
  assert(nearestEdge(host,NSOffsetRect(edgeBar,0,23)).edge == 0);
  assert(nearestEdge(host,NSOffsetRect(edgeBar,-45,0)).edge == 0);
  assert(nearestEdge(host,NSOffsetRect(edgeBar,490,0)).edge == 0);
@@ -118,8 +133,67 @@ int main(void){@autoreleasepool{[NSApplication sharedApplication];
  assert(NSEqualRects(targetFrame, dragged));
  processPolledHost(zoomed, 105543);
  assert(NSEqualRects(targetFrame, zoomed) && !hostMinimizing && panel.visible);
+ // Space boundary & slide filtering: capsule stays Space-bound (not CanJoinAllSpaces unless top=1),
+ // ignores transient off-screen/cross-screen Space swipe coordinates, hides when Space A leaves, and restores on return.
+ assert((panel.collectionBehavior & NSWindowCollectionBehaviorCanJoinAllSpaces) == 0);
+ assert((panel.collectionBehavior & NSWindowCollectionBehaviorFullScreenAuxiliary) != 0);
+ NSRect scr = screenForHost(zoomed);
+ NSRect slide1 = NSMakeRect(NSMaxX(scr) - 120, 100, 1200, 800);
+ NSRect slide2 = NSMakeRect(NSMaxX(scr) + 280, 100, 1200, 800);
+ processPolledHost(slide1, 105543);
+ assert(NSEqualRects(targetFrame, zoomed) && !hostSpaceSliding);
+ processPolledHost(slide2, 105543);
+ assert(hostSpaceSliding && NSEqualRects(targetFrame, zoomed) && panel.visible);
+ processPolledHost(zoomed, 105543);
+ assert(!hostSpaceSliding && NSEqualRects(targetFrame, zoomed) && panel.visible);
+ processPolledHost(slide1, 105543);
+ processPolledHost(slide2, 105543);
+ processPolledHost(NSZeroRect, 0);
+ assert(!hostSpaceSliding && NSIsEmptyRect(targetFrame) && !panel.visible);
+ processPolledHost(zoomed, 105543);
+ assert(NSEqualRects(targetFrame, zoomed) && panel.visible);
+ PacerCapsuleSet(1 | 8);
+ assert((panel.collectionBehavior & NSWindowCollectionBehaviorCanJoinAllSpaces) != 0);
+ PacerCapsuleSet(1);
+ assert((panel.collectionBehavior & NSWindowCollectionBehaviorCanJoinAllSpaces) == 0);
  testing = 1; fixtureMode = YES;
  if(NSScreen.mainScreen){[panel setFrameOrigin:NSMakePoint(-100000,-100000)];constrain();assert(NSContainsRect((panel.screen?:NSScreen.mainScreen).visibleFrame,panel.frame));}
  data.ready=0;render();assert([summary.title isEqual:@"暂不可用"]&&!summary.toolTip&&!panel.visible);
+ // Menu bar status item: visible even when hidden, quit-only right-click menu, theme sync, and left-click summon.
+ ensureStatusItem();
+ assert(statusItem && statusItem.button && statusItem.visible);
+ assert(statusQuitMenu && statusQuitMenu.itemArray.count == 1);
+ assert([statusQuitMenu.itemArray[0].title isEqualToString:@"退出"] && statusQuitMenu.itemArray[0].tag == 4);
+ for (int th = 0; th <= 5; th++) {
+  PacerCapsuleSetTheme(th);
+  assert(lastStatusTheme == th && statusItem.button.image != nil);
+ }
+ hidden = YES; render();
+ assert(statusItem.visible && !panel.visible);
+ data = (PacerGauge){1,0,0,0,80,90,10,20,30,40};
+ lastStatusMood = -1; PacerCapsuleSetTheme(4);
+ assert(lastStatusTheme == 4 && lastStatusMood == 0);
+ data.five = 10; render();
+ assert(lastStatusMood == 2);
+ testing = 0; fixtureMode = YES;
+ targetFrame = NSMakeRect(300, 248, 700, 532); dockForeground = YES; expanded = NO; hidden = YES; render();
+ statusBarLeftClick();
+ assert(!hidden && panel.visible && !expanded);
+ anchor.edge = 1;
+ statusBarLeftClick();
+ assert(expanded && panel.visible);
+ opened = -1;
+ applicationActivated(@"com.openai.codex");
+ assert(opened == 6);
+ PacerCollapse();
+ assert(!expanded);
+ expanded = NO; hidden = YES; data.ready = 0; render();
+ statusBarLeftClick();
+ assert(!hidden && expanded && panel.visible);
+ PacerCollapse();
+ assert(!expanded);
+ testing = 1;
+ [NSStatusBar.systemStatusBar removeStatusItem:statusItem];
+ statusItem = nil;
  NSLog(@"AppKit capsule OK: three modes, percentage convention, attention, navigation, hidden unbound and privacy.");
 }return 0;}

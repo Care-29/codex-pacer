@@ -51,6 +51,8 @@ export function ThemeHeaderControl() {
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
         setOpen(false);
         triggerRef.current?.focus();
       }
@@ -133,37 +135,5 @@ export function ThemeHeaderControl() {
           document.body,
         )}
     </div>
-  );
-}
-
-export function ThemeSettingsBlock() {
-  const [theme, setTheme] = useTheme();
-  return (
-    <details>
-      <summary>界面主题 · {theme.name}</summary>
-      <p>切换配色与图标风格，顶部浮窗同步更新。主题配置集中于 ui/themes.ts。</p>
-      <div className="theme-grid">
-        {THEME_LIST.map((item) => {
-          const active = item.id === theme.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              aria-pressed={active}
-              className={`theme-item ${active ? 'is-active' : ''}`}
-              onClick={() => setTheme(item.id as ThemeId)}
-            >
-              <span className="theme-preview-chip" style={{ background: item.swatch[0], borderColor: item.tokens['--border'] }}>
-                <MascotLogo theme={item.id} size="sm" />
-              </span>
-              <span className="theme-item-text">
-                <b>{item.name}</b>
-                <small>{item.tag}</small>
-              </span>
-            </button>
-          );
-        })}
-      </div>
-    </details>
   );
 }

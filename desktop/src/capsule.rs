@@ -36,6 +36,8 @@ extern "C" {
     fn PacerCollapse();
     fn PacerCheckClickAdd() -> i32;
     fn PacerGaugeTest() -> i32;
+    fn PacerSetEditing(editing: i32);
+    fn PacerAddEnabled() -> i32;
 }
 static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
 // Only a navigation intent. No target or prompt crosses a session boundary.
@@ -213,6 +215,14 @@ pub fn live(
     unsafe { PacerShowGauge(g) }
 }
 
+#[tauri::command]
+pub fn set_panel_editing(editing: bool) {
+    unsafe { PacerSetEditing(editing.into()) }
+}
+#[tauri::command]
+pub fn panel_add_enabled() -> bool {
+    unsafe { PacerAddEnabled() != 0 }
+}
 #[tauri::command]
 pub fn panel_press_add(
     app: tauri::AppHandle,
