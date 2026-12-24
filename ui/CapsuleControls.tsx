@@ -29,8 +29,8 @@ export function CapsuleControls() {
     <details id="capsule-settings">
       <summary>额度浮窗</summary>
       <p>
-        默认跟随 Codex
-        顶部。拖动额度文字或左侧圆点到上下边缘自动吸附，拖到窗口中间可自由放置。位置和尺寸会保留。
+        默认吸附在 Codex 顶部。其他窗口可以遮住浮窗。切回 Codex 时，面板自动收起为额度条。
+        拖动额度文字或左侧圆点到上下边缘可吸附，拖到窗口中间可自由放置。
       </p>
       {v !== null && (
         <>
@@ -46,7 +46,7 @@ export function CapsuleControls() {
             [
               [4, '显示已用比例（规则仍按剩余）'],
               [64, '解除吸附，固定在屏幕上'],
-              [8, '其他应用前台时也置顶'],
+            [8, 'Codex 隐藏或最小化时也置顶'],
               [16, '隐藏浮窗'],
             ] as const
           ).map(([bit, label]) => (

@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
 #import <math.h>
 typedef struct {int ready,wait,attention,guard;double five,week;long long updated,freset,wreset,next;} PacerGauge;
 static NSWindow *panel;
@@ -11,7 +12,11 @@ static NSButton *summary,*plus;
 static NSTextField *detail;
 static NSView *knob, *resizeGrip, *cardView, *mascotView, *editorClip;
 static CALayer *actionDivider;
-static BOOL ephemeral,hidden,used,top,sessionActive=YES,screensAwake=YES,testing,applyingFrame,liveResizing,transitioning,expandedUp;
+static BOOL ephemeral,hidden,used,top,sessionActive=YES,screensAwake=YES,testing,applyingFrame,liveResizing,transitioning,expandedUp,isFadingOut,isFadingIn,hostMinimizing;
+static NSUInteger visibilitySeq;
+static NSRect lastStableHostFrame, pendingMorphFrame, fadeTargetFrame;
+static NSInteger lastStableHostWid, pendingMorphWid;
+static int morphTicks;
 static CGFloat customWidth = 0, customEditorHeight = 548, animTargetEditorW = 416, animTargetEditorH = 548;
 static int mode=1, themeId=0; // themes: 0=pixel-monster, 1=paper-bot, 2=sage-cat, 3=retro-duck, 4=terminal-kaomoji, 5=cobalt-ghost
 static NSString *domain;
@@ -116,9 +121,25 @@ static void styleSymbol(NSButton *btn, NSString *symbolName, CGFloat pt, NSFontW
 static NSString *stamp(long long n) {
     return n>0 ? [NSDateFormatter localizedStringFromDate:[NSDate dateWithTimeIntervalSince1970:n] dateStyle:NSDateFormatterShortStyle timeStyle:NSDateFormatterShortStyle] : @"暂不可用";
 }
-static NSString *eta(long long n) {
-    if(n<=0)return @"—";long long t=MAX(0,n-(long long)NSDate.date.timeIntervalSince1970);
-    if(t==0)return @"待刷新"; return t>=86400?[NSString stringWithFormat:@"%lld天%lld时",t/86400,t/3600%24]:[NSString stringWithFormat:@"%lld时%02lld分",t/3600,t/60%60];
+static NSString *resetCountdown(long long reset, long long now) {
+    if (reset <= 0) return @"暂不可用";
+    if (reset <= now) return @"待刷新";
+    long long seconds = reset - now;
+    if (seconds < 60) return @"1分钟内重置";
+    long long days = seconds / 86400, hours = seconds / 3600 % 24, minutes = seconds / 60 % 60;
+    NSMutableString *text = [NSMutableString string];
+    if (days) [text appendFormat:@"%lld天", days];
+    if (hours) [text appendFormat:@"%lld小时", hours];
+    if (!days && minutes) [text appendFormat:@"%lld分钟", minutes];
+    [text appendString:@"后重置"];
+    return text;
+}
+static long long detailUpdatedAt;
+static void updateResetDetail(long long now) {
+    detailUpdatedAt = now;
+    NSString *line = [NSString stringWithFormat:@"5小时限额 %@  ·  每周限额 %@",
+                      resetCountdown(data.freset, now), resetCountdown(data.wreset, now)];
+    if (![detail.stringValue isEqualToString:line]) detail.stringValue = line;
 }
 static NSString *percent(double n) {
     if(!isfinite(n)||n<0||n>100)return @"暂不可用";
@@ -145,18 +166,147 @@ static CGFloat currentBarHeight(void) {
     BOOL detailed = mode==2 && data.ready;
     return (detailed ? 64.0 : 40.0) + themeTopPad();
 }
+// Dock and persist the collapsed bar, even while the editor is open.
+// The cat theme adds a cap above the bar only in its collapsed state.
+static NSSize collapsedSize(void) {
+    CGFloat body = mode == 2 && data.ready ? 64 : 40;
+    return NSMakeSize(mode == 0 ? 296 : 416, body + (themeId == 2 ? 14 : 0));
+}
+static NSRect barAtDrop(NSRect window) {
+    NSSize size = collapsedSize();
+    CGFloat y = expandedUp ? NSMinY(window)
+        : NSMaxY(window) + (themeId == 2 ? 14 : 0) - size.height;
+    return NSMakeRect(NSMinX(window), y, size.width, size.height);
+}
 static void syncExpandedLayout(BOOL resizeEditor);
-static BOOL allowed(void) {
-    NSString *f=NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier;
-    return NSApp.active || [f isEqualToString:NSBundle.mainBundle.bundleIdentifier] || [f isEqualToString:@"com.openai.codex"];
+// Keep one level across the Pacer -> Codex handoff, including manual folds.
+// The window server can raise Codex before the activation notification arrives.
+static BOOL dockForeground;
+static BOOL isDockApp(NSString *bundle) {
+    return [bundle isEqualToString:@"com.openai.codex"] ||
+           [bundle isEqualToString:NSBundle.mainBundle.bundleIdentifier];
+}
+static void syncPanelLevel(void) {
+    NSWindowLevel level = NSFloatingWindowLevel;
+    if (fixtureMode || !NSIsEmptyRect(targetFrame))
+        level = dockForeground ? NSNormalWindowLevel + 1 : NSNormalWindowLevel;
+    if (panel.level != level) {
+        panel.level = level;
+        targetNeedsOrdering = YES;
+    }
+}
+static void syncPanelOrder(void) {
+    if (!targetNeedsOrdering || panel.level != NSNormalWindowLevel || targetWindowNumber <= 0 ||
+        !panel.visible || isFadingOut || panel.miniaturized || NSApp.hidden || !sessionActive || !screensAwake ||
+        hidden || !data.ready || dragging || liveResizing) return;
+    // Stay below foreground windows. Never activate Pacer to repair stacking.
+    [panel orderWindow:NSWindowAbove relativeTo:targetWindowNumber];
+    targetNeedsOrdering = NO;
+}
+static BOOL almostSameRect(NSRect a, NSRect b, CGFloat tol) {
+    return fabs(NSMinX(a) - NSMinX(b)) <= tol && fabs(NSMinY(a) - NSMinY(b)) <= tol &&
+           fabs(NSWidth(a) - NSWidth(b)) <= tol && fabs(NSHeight(a) - NSHeight(b)) <= tol;
+}
+static BOOL shouldAnimateVisibility(void) {
+    return NSApp.isRunning && !testing &&
+        !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+}
+static void hidePanelSmoothly(void) {
+    if (!panel) return;
+    if (!shouldAnimateVisibility() || !panel.visible) {
+        visibilitySeq++;
+        isFadingOut = NO;
+        isFadingIn = NO;
+        if (panel.contentView.layer) panel.contentView.layer.transform = CATransform3DIdentity;
+        panel.alphaValue = 1.0;
+        [panel orderOut:nil];
+        return;
+    }
+    if (isFadingOut) return;
+    isFadingOut = YES;
+    isFadingIn = NO;
+    NSUInteger seq = ++visibilitySeq;
+    NSRect startFrame = panel.frame;
+    NSPoint endOrigin = NSMakePoint(startFrame.origin.x, startFrame.origin.y - 10.0);
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *ctx) {
+        ctx.duration = 0.20;
+        ctx.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.35f :0.0f :0.75f :1.0f];
+        panel.animator.alphaValue = 0.0;
+        [panel.animator setFrameOrigin:endOrigin];
+    } completionHandler:^{
+        if (seq != visibilitySeq) return;
+        isFadingOut = NO;
+        [panel orderOut:nil];
+        applyingFrame = YES;
+        [panel setFrameOrigin:startFrame.origin];
+        applyingFrame = NO;
+        panel.alphaValue = 1.0;
+    }];
+}
+static void showPanelSmoothly(NSRect finalFrame) {
+    if (!panel || panel.miniaturized || NSApp.hidden) return;
+    if (!panel.visible && !isFadingOut) {
+        if (!shouldAnimateVisibility()) {
+            visibilitySeq++;
+            isFadingOut = NO;
+            isFadingIn = NO;
+            panel.alphaValue = 1.0;
+            [panel orderFront:nil];
+            targetNeedsOrdering = YES;
+            return;
+        }
+        visibilitySeq++;
+        NSUInteger seq = visibilitySeq;
+        isFadingOut = NO;
+        isFadingIn = YES;
+        fadeTargetFrame = finalFrame;
+        NSPoint startOrigin = NSMakePoint(finalFrame.origin.x, finalFrame.origin.y - 8.0);
+        applyingFrame = YES;
+        [panel setFrame:NSMakeRect(startOrigin.x, startOrigin.y, finalFrame.size.width, finalFrame.size.height) display:YES];
+        applyingFrame = NO;
+        panel.alphaValue = 0.0;
+        [panel orderFront:nil];
+        targetNeedsOrdering = YES;
+        [NSAnimationContext runAnimationGroup:^(NSAnimationContext *ctx) {
+            ctx.duration = 0.22;
+            ctx.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.20f :1.0f :0.32f :1.0f];
+            panel.animator.alphaValue = 1.0;
+            [panel.animator setFrameOrigin:finalFrame.origin];
+        } completionHandler:^{
+            if (seq != visibilitySeq) return;
+            isFadingIn = NO;
+            [panel invalidateShadow];
+        }];
+    } else if (isFadingOut) {
+        visibilitySeq++;
+        NSUInteger seq = visibilitySeq;
+        isFadingOut = NO;
+        isFadingIn = YES;
+        fadeTargetFrame = finalFrame;
+        [NSAnimationContext runAnimationGroup:^(NSAnimationContext *ctx) {
+            ctx.duration = 0.20;
+            ctx.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.20f :1.0f :0.32f :1.0f];
+            panel.animator.alphaValue = 1.0;
+            [panel.animator setFrameOrigin:finalFrame.origin];
+        } completionHandler:^{
+            if (seq != visibilitySeq) return;
+            isFadingIn = NO;
+            [panel invalidateShadow];
+        }];
+    }
 }
 static void renderCurrent(void) {
     if(!panel)return;
-    BOOL show=(fixtureMode||!NSIsEmptyRect(targetFrame)||top) && data.ready && !hidden && sessionActive && screensAwake && (top||allowed());
-    show = (show || expanded) && sessionActive && screensAwake;
-    if (!show) [panel orderOut:nil];
-    panel.level=NSFloatingWindowLevel; // Foreground filtering is independent of z-order.
+    BOOL hostVisible = fixtureMode || !NSIsEmptyRect(targetFrame);
+    // Detaching changes the position only. Visibility still follows Codex.
+    BOOL barVisible = data.ready && !hidden && (top || hostVisible);
+    // A deliberate Dock open must still expose settings without a host.
+    BOOL standalonePanel = expanded && (NSApp.active || testing || fixtureMode);
+    BOOL show = (barVisible || standalonePanel) && sessionActive && screensAwake;
+    if (!show) hidePanelSmoothly();
+    syncPanelLevel();
     if(!data.ready){summary.title=@"暂不可用";summary.toolTip=nil;detail.stringValue=@"";if(!expanded)return;}
+    if (!show && isFadingOut) return;
     double min=MIN(data.five,data.week);
     NSString *fiveStr = percent(data.five);
     NSString *weekStr = percent(data.week);
@@ -231,7 +381,7 @@ static void renderCurrent(void) {
     NSRect base = expanded ? restingFrame : panel.frame;
     NSRect host = usableHost(targetFrame);
     if (anchor.edge && !NSIsEmptyRect(host) && !dragging && !liveResizing)
-        base = docked(host, NSMakeSize(restingW, restingH), anchor);
+        base = docked(host, collapsedSize(), anchor);
     NSRect screen = (panel.screen ?: NSScreen.mainScreen).visibleFrame;
     for (NSScreen *candidate in NSScreen.screens) {
         if (NSPointInRect(NSMakePoint(NSMidX(base),NSMidY(base)),candidate.frame))
@@ -250,7 +400,7 @@ static void renderCurrent(void) {
     styleSymbol(foldButton, foldSym, 11.5, NSFontWeightSemibold, themeMuted());
     followItem.title = anchor.edge ? @"解除吸附" : @"吸附到 Codex 顶部";
     foldItem.title = foldButton.toolTip;
-    detail.stringValue = [NSString stringWithFormat:@"预计重置   5h %@     周 %@", eta(data.freset), eta(data.wreset)];
+    if (detailed) updateResetDetail((long long)NSDate.date.timeIntervalSince1970);
 
     CGFloat editorW = customWidth > 0 ? MAX(360, MIN(NSWidth(screen), customWidth)) : restingW;
     CGFloat editorH = MAX(340, MIN(NSHeight(screen) - barHeight, customEditorHeight > 0 ? customEditorHeight : 548));
@@ -278,7 +428,12 @@ static void renderCurrent(void) {
         cardView.layer.cornerRadius = radius;
     }
     applyWebViewTheme(editor, themeBg());
-    if (!dragging && !liveResizing && !NSEqualRects(panel.frame,frame)) {
+    if (!dragging && !liveResizing && !NSEqualRects(panel.frame,frame) &&
+        !(isFadingIn && almostSameRect(frame, fadeTargetFrame, 1.0))) {
+        if (isFadingIn) {
+            visibilitySeq++;
+            isFadingIn = NO;
+        }
         BOOL transition = (NSHeight(panel.frame) > barHeight + 20) != expanded;
         BOOL animate = transition && show && panel.visible && !testing &&
             !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
@@ -312,10 +467,6 @@ static void renderCurrent(void) {
         [panel setFrame:frame display:YES animate:animate];
         transitioning = NO;
         applyingFrame = NO;
-        if (!expanded) {
-            editor.hidden = YES;
-            if (editorClip) editorClip.hidden = YES;
-        }
     }
     if (expanded) {
         panel.minSize = NSMakeSize(360, barHeight + 340);
@@ -335,22 +486,122 @@ static void renderCurrent(void) {
         [resizeGrip setNeedsDisplay:YES];
     }
     [knob setNeedsDisplay:YES];
-    if (show && (!testing || expanded) && !panel.visible && !panel.miniaturized) [panel orderFront:nil];
-}
-static void render(void) {
-    if (!fixtureMode && !testing && data.ready && !dragging && (top || allowed()))
-        targetFrame = codexFrame();
-    renderCurrent();
+    if (show && (!testing || expanded)) {
+        showPanelSmoothly(panel.frame);
+    }
+    if (show) syncPanelOrder();
 }
 static void trackFrame(NSRect frame) {
-    if (!NSEqualRects(frame, targetFrame)) {
+    BOOL restore = !NSIsEmptyRect(frame) && (!panel.visible || isFadingOut) && !panel.miniaturized && !NSApp.hidden &&
+        data.ready && !hidden && sessionActive && screensAwake && !testing;
+    if (!NSEqualRects(frame, targetFrame) || restore) {
         targetFrame = frame;
         renderCurrent();
+    } else {
+        syncPanelLevel();
+        syncPanelOrder();
     }
+}
+static void processPolledHost(NSRect raw, NSInteger wid) {
+    if (NSIsEmptyRect(raw)) {
+        pendingMorphWid = 0;
+        pendingMorphFrame = NSZeroRect;
+        morphTicks = 0;
+        hostMinimizing = NO;
+        trackFrame(NSZeroRect);
+        return;
+    }
+    // While Codex plays its Genie/Scale minimize warp, ignore transient bounding boxes
+    // until it either vanishes or settles back on screen.
+    if (hostMinimizing) {
+        BOOL returnedToLast = (wid == lastStableHostWid && almostSameRect(raw, lastStableHostFrame, 2.0));
+        BOOL settledNew = (wid == pendingMorphWid && almostSameRect(raw, pendingMorphFrame, 2.0));
+        if (returnedToLast || settledNew) {
+            hostMinimizing = NO;
+            pendingMorphWid = 0;
+            pendingMorphFrame = NSZeroRect;
+            lastStableHostWid = wid;
+            lastStableHostFrame = raw;
+            trackFrame(raw);
+        } else {
+            pendingMorphWid = wid;
+            pendingMorphFrame = raw;
+        }
+        return;
+    }
+    // Restoring from minimized/hidden: wait until deminiaturize Genie settles before showing.
+    if (NSIsEmptyRect(targetFrame)) {
+        BOOL matchedLast = (!NSIsEmptyRect(lastStableHostFrame) && wid == lastStableHostWid &&
+                            almostSameRect(raw, lastStableHostFrame, 2.0));
+        BOOL settled = (wid == pendingMorphWid && almostSameRect(raw, pendingMorphFrame, 2.0));
+        if (matchedLast || settled) {
+            morphTicks = 0;
+            pendingMorphWid = 0;
+            pendingMorphFrame = NSZeroRect;
+            lastStableHostWid = wid;
+            lastStableHostFrame = raw;
+            trackFrame(raw);
+        } else {
+            pendingMorphWid = wid;
+            pendingMorphFrame = raw;
+        }
+        return;
+    }
+    // Visible host: detect Genie minimize warp (size morphs across consecutive ticks with mouse up).
+    if (wid == lastStableHostWid) {
+        BOOL sizeChanged = fabs(NSWidth(raw) - NSWidth(lastStableHostFrame)) > 2.0 ||
+                           fabs(NSHeight(raw) - NSHeight(lastStableHostFrame)) > 2.0;
+        if (sizeChanged && NSEvent.pressedMouseButtons == 0) {
+            if (morphTicks == 0) {
+                pendingMorphWid = wid;
+                pendingMorphFrame = raw;
+                morphTicks = 1;
+                return;
+            }
+            if (almostSameRect(raw, pendingMorphFrame, 2.0)) {
+                morphTicks = 0;
+                pendingMorphWid = 0;
+                pendingMorphFrame = NSZeroRect;
+                lastStableHostFrame = raw;
+                trackFrame(raw);
+                return;
+            }
+            hostMinimizing = YES;
+            morphTicks = 0;
+            pendingMorphWid = wid;
+            pendingMorphFrame = raw;
+            trackFrame(NSZeroRect);
+            return;
+        }
+    }
+    morphTicks = 0;
+    pendingMorphWid = 0;
+    pendingMorphFrame = NSZeroRect;
+    lastStableHostWid = wid;
+    lastStableHostFrame = raw;
+    trackFrame(raw);
+}
+static void readHostFrame(void) {
+    if (!fixtureMode && !testing && data.ready && !dragging) {
+        if (hostMinimizing) {
+            targetFrame = NSZeroRect;
+            return;
+        }
+        NSRect raw = codexFrame(panel.windowNumber);
+        if (!panel.visible && NSIsEmptyRect(targetFrame) && !NSIsEmptyRect(raw) &&
+            !NSIsEmptyRect(lastStableHostFrame) && !almostSameRect(raw, lastStableHostFrame, 2.0)) {
+            return;
+        }
+        targetFrame = raw;
+    }
+}
+static void render(void) {
+    readHostFrame();
+    renderCurrent();
 }
 static void save(void){
  NSRect bar = expanded ? restingFrame : panel.frame;
- if(!ephemeral)[NSUserDefaults.standardUserDefaults setObject:@{@"mode":@(mode),@"used":@(used),@"top":@(top),@"hidden":@(hidden),@"edge":@(anchor.edge),@"ratio":@(anchor.ratio),@"topLeft":NSStringFromPoint(NSMakePoint(NSMinX(bar), NSMaxY(bar))),@"customWidth":@(customWidth),@"customHeight":@(customEditorHeight),@"theme":@(themeId)} forKey:domain];
+ if(!ephemeral)[NSUserDefaults.standardUserDefaults setObject:@{@"mode":@(mode),@"used":@(used),@"top":@(top),@"hidden":@(hidden),@"edge":@(anchor.edge),@"ratio":@(anchor.ratio),@"offsetY":@(anchor.offsetY),@"topLeft":NSStringFromPoint(NSMakePoint(NSMinX(bar), NSMaxY(bar))),@"customWidth":@(customWidth),@"customHeight":@(customEditorHeight),@"theme":@(themeId)} forKey:domain];
 }
 @interface PacerButton : NSButton @end
 @implementation PacerButton
@@ -380,17 +631,13 @@ static BOOL endDrag(NSEvent *event) {
     dragging = NO;
     if (!moved) return YES;
     constrain();
-    NSRect dropped = panel.frame;
-    if (expanded) {
-        CGFloat restingH = currentBarHeight();
-        dropped.size = NSMakeSize(restingFrame.size.width, restingH);
-        if (!expandedUp) {
-            dropped.origin.y = NSMaxY(dropped) + (themeId == 2 ? 14.0 : 0.0) - restingH;
-        }
-        restingFrame = dropped;
-    }
+    NSRect dropped = expanded ? barAtDrop(panel.frame) : panel.frame;
+    if (expanded) restingFrame = dropped;
+    // Tracking pauses while dragging. Use one fresh host sample for both
+    // the anchor and the first layout, even if the host moved meanwhile.
+    readHostFrame();
     anchor = nearestEdge(usableHost(targetFrame), dropped);
-    render();
+    renderCurrent();
     save();
     navigate(9);
     return NO;
@@ -600,7 +847,7 @@ static void syncExpandedLayout(BOOL resizeEditor) {
     if (cardView) cardView.frame = NSMakeRect(0, 0, w, cardH);
 
     CGFloat offset = MAX(0, h - barH);
-    CGFloat barBaseY = (expanded && expandedUp) ? 0.0 : offset;
+    CGFloat barBaseY = ((expanded || transitioning) && expandedUp) ? 0.0 : offset;
     CGFloat barTopY = barBaseY + barBodyH;
     knob.frame = NSMakeRect(0, barBaseY, 18, barBodyH);
     CGFloat mascotW = themeId == 4 ? 38.0 : themeId == 2 ? 42.0 : 24.0;
@@ -613,7 +860,11 @@ static void syncExpandedLayout(BOOL resizeEditor) {
     CGFloat sumW = MAX(80.0, w - sumX - (plus.hidden ? 36.0 : 72.0));
     summary.frame = NSMakeRect(sumX, barTopY - 40.0, sumW, 40.0);
     plus.frame = plus.hidden ? NSZeroRect : NSMakeRect(w - 70.0, barTopY - 40.0, 36.0, 40.0);
-    detail.frame = NSMakeRect(sumX, barBaseY + 6.0, sumW, 17.0);
+    // The buttons occupy only the first row. Give both countdowns room on
+    // the second row, keeping their center aligned with the summary.
+    CGFloat detailWidth = MIN(w - 20.0, 340.0);
+    CGFloat detailX = MAX(10.0, NSMidX(summary.frame) - detailWidth / 2.0);
+    detail.frame = NSMakeRect(detailX, barBaseY + 6.0, detailWidth, 17.0);
     foldButton.frame = NSMakeRect(w - 34.0, barTopY - 40.0, 34.0, 40.0);
     if (actionDivider) {
         actionDivider.hidden = !data.ready;
@@ -705,10 +956,52 @@ static void syncExpandedLayout(BOOL resizeEditor) {
 -(void)open:(id)sender{(void)sender;if(expanded){PacerCollapse();return;}navigate(0);}
 -(void)add:(id)sender{(void)sender;navigate(1);}
 -(void)fold:(id)sender{(void)sender;if(expanded){PacerCollapse();return;}navigate(0);}
--(void)menu:(NSMenuItem*)sender{if(sender.tag==8){[self fold:sender];}else if(sender.tag==7){anchor=(PacerAnchor){anchor.edge?0:1,.5};render();save();navigate(9);}else if(sender.tag==3){hidden=YES;save();PacerCollapse();navigate(9);}else navigate((int)sender.tag);}
+-(void)menu:(NSMenuItem*)sender{if(sender.tag==8){[self fold:sender];}else if(sender.tag==7){anchor=(PacerAnchor){anchor.edge?0:1,.5,0};render();save();navigate(9);}else if(sender.tag==3){hidden=YES;save();PacerCollapse();navigate(9);}else navigate((int)sender.tag);}
 @end
+static void applicationActivated(NSString *bundle) {
+    dockForeground = isDockApp(bundle);
+    if (dockForeground) syncPanelLevel();
+    // A click on the host must leave an already folded bar alone. Only
+    // actual host movement or visibility changes need a layout pass.
+    if (!expanded && data.ready && !hidden) {
+        if (!dragging) {
+            if (fixtureMode || testing) trackFrame(targetFrame);
+            else {
+                NSRect raw = codexFrame(panel.windowNumber);
+                processPolledHost(raw, targetWindowNumber);
+            }
+        }
+        return;
+    }
+    // Preserve the guarded collapse path for an open editor.
+    if (expanded && anchor.edge && !testing && !dragging && !liveResizing &&
+        [bundle isEqualToString:@"com.openai.codex"]) {
+        navigate(6);
+        return;
+    }
+    render();
+}
 static void observeWorkspace(NSNotificationCenter *w){
- for(NSString *name in @[NSWorkspaceActiveSpaceDidChangeNotification,NSWorkspaceDidActivateApplicationNotification,NSWorkspaceSessionDidResignActiveNotification,NSWorkspaceSessionDidBecomeActiveNotification,NSWorkspaceScreensDidSleepNotification,NSWorkspaceScreensDidWakeNotification]){
+ [w addObserverForName:NSWorkspaceDidActivateApplicationNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
+     NSRunningApplication *app = n.userInfo[NSWorkspaceApplicationKey];
+     applicationActivated(app.bundleIdentifier);
+ }];
+ for (NSString *hostEvt in @[NSWorkspaceDidDeactivateApplicationNotification, NSWorkspaceDidHideApplicationNotification, NSWorkspaceDidUnhideApplicationNotification]) {
+     [w addObserverForName:hostEvt object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
+         NSRunningApplication *app = n.userInfo[NSWorkspaceApplicationKey];
+         if (!dragging && !liveResizing && data.ready && !hidden &&
+             [app.bundleIdentifier isEqualToString:@"com.openai.codex"]) {
+             if (!expanded || [hostEvt isEqual:NSWorkspaceDidUnhideApplicationNotification]) {
+                 if (fixtureMode || testing) trackFrame(targetFrame);
+                 else {
+                     NSRect raw = codexFrame(panel.windowNumber);
+                     processPolledHost(raw, targetWindowNumber);
+                 }
+             }
+         }
+     }];
+ }
+ for(NSString *name in @[NSWorkspaceActiveSpaceDidChangeNotification,NSWorkspaceSessionDidResignActiveNotification,NSWorkspaceSessionDidBecomeActiveNotification,NSWorkspaceScreensDidSleepNotification,NSWorkspaceScreensDidWakeNotification]){
   [w addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){if([n.name isEqual:NSWorkspaceSessionDidResignActiveNotification])sessionActive=NO;if([n.name isEqual:NSWorkspaceSessionDidBecomeActiveNotification])sessionActive=YES;if([n.name isEqual:NSWorkspaceScreensDidSleepNotification])screensAwake=NO;if([n.name isEqual:NSWorkspaceScreensDidWakeNotification])screensAwake=YES;render();}];
  }
 }
@@ -716,7 +1009,8 @@ void PacerStartCapsule(void *window,int fixture,int persist,int test,void (*acti
  NSCAssert(NSThread.isMainThread,@"main thread");fixtureMode=fixture;ephemeral=!persist;testing=test;domain=fixture?@"FixtureCapsule":@"QuotaCapsule";navigate=action;
  NSDictionary *p=persist?[NSUserDefaults.standardUserDefaults dictionaryForKey:domain]:nil;
  if(p){mode=MAX(0,MIN(2,[p[@"mode"] intValue]));used=[p[@"used"] boolValue];top=[p[@"top"] boolValue];hidden=[p[@"hidden"] boolValue];
- if(p[@"edge"]){NSInteger e=[p[@"edge"] integerValue];anchor.edge=(e==1||e==3)?e:(e==2||e==4)?1:0;anchor.ratio=unit([p[@"ratio"] doubleValue]);}
+ if(p[@"edge"]){NSInteger e=[p[@"edge"] integerValue];anchor.edge=(e==1||e==3)?e:(e==2||e==4)?1:0;anchor.ratio=unit([p[@"ratio"] doubleValue]);
+    anchor.offsetY=MAX(-edgeRange,MIN(edgeRange,[p[@"offsetY"] doubleValue]));}
  if(p[@"customWidth"]){customWidth=[p[@"customWidth"] doubleValue];}
  if(p[@"customHeight"] && [p[@"customHeight"] doubleValue] >= 340){customEditorHeight=[p[@"customHeight"] doubleValue];}
  if(p[@"theme"]){themeId=MAX(0,MIN(5,[p[@"theme"] intValue]));}}
@@ -767,14 +1061,35 @@ void PacerStartCapsule(void *window,int fixture,int persist,int test,void (*acti
      control.autoresizingMask = NSViewMinYMargin;
  NSMenu *menu=[NSMenu new]; int tags[]={2,5,7,8,3,4}; int idx=0;for(NSString *title in @[@"浮窗设置",@"安排「继续」…",@"解除吸附",@"展开面板",@"隐藏浮窗",@"退出 Pacer…"]){NSMenuItem *item=[[NSMenuItem alloc] initWithTitle:title action:@selector(menu:) keyEquivalent:@""];item.tag=tags[idx++];item.target=a;if(item.tag==7)followItem=item;if(item.tag==8)foldItem=item;[menu addItem:item];}v.menu=menu;cardView.menu=menu;summary.menu=menu;plus.menu=menu;foldButton.menu=menu;knob.menu=menu;
  if(!testing&&!fixtureMode){
-    NSTimer *timer=[NSTimer scheduledTimerWithTimeInterval:0.20 repeats:YES block:^(NSTimer *t){
-        if(!data.ready||hidden||dragging||liveResizing||!sessionActive||!screensAwake||(!top&&!allowed())){t.fireDate=[NSDate dateWithTimeIntervalSinceNow:1];return;}
-        trackFrame(codexFrame());
+    NSTimer *timer=[NSTimer scheduledTimerWithTimeInterval:0.04 repeats:YES block:^(NSTimer *t){
+        // A quota read can still be in progress when a reset is due.
+        if (mode == 2 && data.ready && panel.visible && sessionActive && screensAwake) {
+            long long now = (long long)NSDate.date.timeIntervalSince1970;
+            if (now != detailUpdatedAt) updateResetDetail(now);
+        }
+        if(!data.ready||hidden||dragging||liveResizing||!sessionActive||!screensAwake){t.fireDate=[NSDate dateWithTimeIntervalSinceNow:1];return;}
+        NSRunningApplication *front = NSWorkspace.sharedWorkspace.frontmostApplication;
+        if (front) dockForeground = isDockApp(front.bundleIdentifier);
+        NSRect raw = codexFrame(panel.windowNumber);
+        processPolledHost(raw, targetWindowNumber);
+        if (!panel.visible && !dockForeground && NSIsEmptyRect(targetFrame) && !hostMinimizing && NSIsEmptyRect(pendingMorphFrame)) {
+            t.fireDate = [NSDate dateWithTimeIntervalSinceNow:0.25];
+        }
     }];
-    timer.tolerance=.04;
+    timer.tolerance=.01;
  }
+ dockForeground = !fixtureMode && !testing && (NSApp.active || isDockApp(NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier));
  observeWorkspace(NSWorkspace.sharedWorkspace.notificationCenter);
- [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidResignActiveNotification object:NSApp queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){(void)n;if(!testing)navigate(6);}];
+ [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidBecomeActiveNotification object:NSApp queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
+     (void)n;
+     dockForeground = YES;
+     syncPanelLevel();
+ }];
+ [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidResignActiveNotification object:NSApp queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
+     (void)n;
+     if (!testing && (!anchor.edge || hidden || !data.ready)) navigate(6);
+     // Wait for the incoming application identity before changing levels.
+ }];
  [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){(void)n;constrain();render();}];
  [NSNotificationCenter.defaultCenter addObserverForName:NSWindowWillStartLiveResizeNotification object:panel queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){(void)n;if(expanded)liveResizing=YES;}];
  [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidResizeNotification object:panel queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){(void)n;if(transitioning){syncExpandedLayout(NO);}else if(expanded && !applyingFrame){if(liveResizing){customWidth=round(NSWidth(panel.frame));customEditorHeight=round(NSHeight(panel.frame)-currentBarHeight());}syncExpandedLayout(YES);}}];
@@ -792,7 +1107,7 @@ void PacerShowGauge(PacerGauge g) {
 }
 int PacerCapsulePrefs(void){if(!NSThread.isMainThread){__block int n;dispatch_sync(dispatch_get_main_queue(),^{n=PacerCapsulePrefs();});return n;}return mode|((int)used<<2)|((int)top<<3)|((int)hidden<<4)|((int)(!anchor.edge)<<6);}
 void PacerCapsuleSet(int v){if(!NSThread.isMainThread){dispatch_sync(dispatch_get_main_queue(),^{PacerCapsuleSet(v);});return;}mode=v&3;used=(v&4)!=0;top=(v&8)!=0;hidden=(v&16)!=0;
- if(v&64)anchor.edge=0;else if(!anchor.edge)anchor=(PacerAnchor){1,.5};render();save();}
+ if(v&64)anchor.edge=0;else if(!anchor.edge)anchor=(PacerAnchor){1,.5,0};render();save();}
 int PacerCapsuleTheme(void){if(!NSThread.isMainThread){__block int n;dispatch_sync(dispatch_get_main_queue(),^{n=PacerCapsuleTheme();});return n;}return themeId;}
 void PacerCapsuleSetTheme(int t){if(!NSThread.isMainThread){dispatch_sync(dispatch_get_main_queue(),^{PacerCapsuleSetTheme(t);});return;}themeId=MAX(0,MIN(5,t));render();save();}
 int PacerGaugeTest(void){if(!NSThread.isMainThread){__block int n;dispatch_sync(dispatch_get_main_queue(),^{n=PacerGaugeTest();});return n;}if(!testing||!data.ready)return 0;return [summary.title containsString:@"5h"]&&[summary.title containsString:@"周"]&&summary.toolTip.length>0;}
@@ -845,18 +1160,13 @@ void PacerCollapse(void) {
         [panel makeFirstResponder:nil];
         if (!anchor.edge || NSIsEmptyRect(targetFrame)) {
             CGFloat bw = themeId == 3 ? 1.5 : 1.0;
-            CGFloat targetH = currentBarHeight();
-            CGFloat targetW = (mode == 0) ? 296.0 : 416.0;
             NSRect targetRect = restingFrame;
-            if (fabs(NSHeight(targetRect) - targetH) > 0.5 || fabs(NSWidth(targetRect) - targetW) > 0.5) {
-                CGFloat anchorTop = expandedUp
-                    ? (NSMinY(panel.frame) + targetH)
-                    : (NSMaxY(panel.frame) + (themeId == 2 ? 14.0 : 0.0));
-                targetRect = NSMakeRect(NSMinX(panel.frame), anchorTop - targetH, targetW, targetH);
+            if (!NSEqualSizes(targetRect.size, collapsedSize())) {
+                targetRect = barAtDrop(panel.frame);
                 restingFrame = targetRect;
             }
             animTargetEditorW = MAX(1.0, NSWidth(panel.frame) - bw * 2.0);
-            animTargetEditorH = MAX(0, NSHeight(panel.frame) - targetH);
+            animTargetEditorH = MAX(0, NSHeight(panel.frame) - NSHeight(targetRect));
             applyingFrame = YES;
             transitioning = YES;
             panel.minSize = NSMakeSize(1, 1);
@@ -867,8 +1177,12 @@ void PacerCollapse(void) {
             transitioning = NO;
             applyingFrame = NO;
         }
+    }
+    render();
+    // Keep the original WebView clipped to the shrinking window through the
+    // final frame. Hiding it before render leaves a blank panel mid-animation.
+    if (!expanded) {
         editor.hidden = YES;
         if (editorClip) editorClip.hidden = YES;
     }
-    render();
 }

@@ -10,22 +10,53 @@ int main(void){@autoreleasepool{[NSApplication sharedApplication];
  data=(PacerGauge){1,3,1,1,14,0,10,20,30,40};render();
  assert([summary.title containsString:@"14%"] && [summary.title containsString:@"0%"] && [summary.title containsString:@"需核对"]);assert(!panel.visible);
  PacerCapsuleSet(2|4);assert([summary.title containsString:@"86%"]&&[summary.title containsString:@"100%"]&&!detail.hidden);
+ // Both windows use the same clock, including the last minute and a delayed refresh.
+ const long long now = 1700000000;
+ data.freset = now + 88*60 + 17;
+ data.wreset = now + (6*24+9)*3600 + 23*60;
+ updateResetDetail(now);
+ assert([detail.stringValue isEqualToString:@"5小时限额 1小时28分钟后重置  ·  每周限额 6天9小时后重置"]);
+ updateResetDetail(now + 18);
+ assert([detail.stringValue containsString:@"1小时27分钟后重置"]);
+ assert([resetCountdown(now + 86400, now) isEqualToString:@"1天后重置"]);
+ assert([resetCountdown(now + 86399, now) isEqualToString:@"23小时59分钟后重置"]);
+ assert([resetCountdown(now + 3600, now) isEqualToString:@"1小时后重置"]);
+ assert([resetCountdown(now + 60, now) isEqualToString:@"1分钟后重置"]);
+ assert([resetCountdown(now + 59, now) isEqualToString:@"1分钟内重置"]);
+ assert([resetCountdown(now, now) isEqualToString:@"待刷新"]);
+ assert([resetCountdown(0, now) isEqualToString:@"暂不可用"]);
+ data.freset = now + 5*3600 - 1;
+ data.wreset = now + 86400 - 1;
+ updateResetDetail(now);
+ assert(detail.intrinsicContentSize.width <= NSWidth(detail.frame));
+ assert(NSWidth(detail.frame) <= 360 - 20);
  [plus performClick:nil];assert(opened==1);[summary performClick:nil];assert(opened==0);
  PacerCapsuleSet(0);assert(plus.hidden&&detail.hidden);data.five=-1;render();assert([summary.title containsString:@"未知"]);
  NSDictionary *(^row)(CGFloat,CGFloat)=^NSDictionary *(CGFloat w,CGFloat h) {
-   return @{(id)kCGWindowOwnerPID:@42,(id)kCGWindowLayer:@0,
+   return @{(id)kCGWindowOwnerPID:@42,(id)kCGWindowLayer:@0,(id)kCGWindowNumber:@((int)w),
             (id)kCGWindowBounds:CFBridgingRelease(CGRectCreateDictionaryRepresentation(CGRectMake(0,0,w,h)))};
  };
- assert(NSIsEmptyRect(workspaceFrame(@[row(332,232)],42)));
- assert(NSWidth(workspaceFrame(@[row(332,232),row(900,600),row(1100,800)],42))==900);
- assert(NSIsEmptyRect(workspaceFrame(@[row(900,600)],43)));
- assert(NSWidth(workspaceFrame(@[row(634,692),row(1620,836)],42))==1620);
- assert(NSWidth(workspaceFrame(@[row(692,512),row(1620,836)],42))==1620);
+ NSInteger number = -1;
+ assert(NSIsEmptyRect(workspaceFrame(@[row(332,232)],42,&number)) && number == 0);
+ assert(NSWidth(workspaceFrame(@[row(332,232),row(900,600),row(1100,800)],42,&number))==900 && number==900);
+ assert(NSIsEmptyRect(workspaceFrame(@[row(900,600)],43,&number)));
+ assert(NSWidth(workspaceFrame(@[row(634,692),row(1620,836)],42,&number))==1620 && number==1620);
+ assert(NSWidth(workspaceFrame(@[row(692,512),row(1620,836)],42,&number))==1620 && number==1620);
+ NSDictionary *barRow = row(416,64), *hostRow = row(900,600);
+ NSMutableDictionary *other = [row(100,80) mutableCopy];
+ assert(needsHostOrder(@[hostRow,barRow],900,416));
+ assert(needsHostOrder(@[barRow,other,hostRow],900,416));
+ assert(!needsHostOrder(@[other,barRow,hostRow],900,416));
+ other[(id)kCGWindowAlpha] = @0;
+ assert(!needsHostOrder(@[barRow,other,hostRow],900,416));
+ other[(id)kCGWindowAlpha] = @1;
+ other[(id)kCGWindowBounds] = CFBridgingRelease(CGRectCreateDictionaryRepresentation(CGRectMake(0,100,100,80)));
+ assert(!needsHostOrder(@[barRow,other,hostRow],900,416));
  NSRect host=NSMakeRect(100,200,900,600);
  NSInteger sides[]={1,3};
  for(int idx=0;idx<2;idx++){
   NSInteger side=sides[idx];
-  NSRect box=docked(host,NSMakeSize(400,40),(PacerAnchor){side,.35});
+  NSRect box=docked(host,NSMakeSize(400,40),(PacerAnchor){side,.35,0});
   PacerAnchor snap=nearestEdge(host,box);assert(snap.edge==side&&fabs(snap.ratio-.35)<.003);
   NSRect moved=docked(NSOffsetRect(host,300,60),box.size,snap);
   assert(NSEqualRects(moved,NSOffsetRect(box,300,60)));
@@ -33,6 +64,17 @@ int main(void){@autoreleasepool{[NSApplication sharedApplication];
  assert(nearestEdge(host,NSMakeRect(100,480,400,40)).edge==0);
  assert(nearestEdge(host,NSMakeRect(600,480,400,40)).edge==0);
  assert(nearestEdge(host,NSMakeRect(150,500,400,40)).edge==0);
+ // A near-edge attachment must round-trip the drop, never clamp across
+ // the host or discard the signed vertical offset.
+ NSRect edgeBar = NSMakeRect(130,760,400,40);
+ for (int dy = -22; dy <= 22; dy++) {
+    NSRect drop = NSOffsetRect(edgeBar,0,dy);
+    PacerAnchor snap = nearestEdge(host,drop);
+    assert(snap.edge == 1 && NSEqualRects(drop,docked(host,drop.size,snap)));
+ }
+ assert(nearestEdge(host,NSOffsetRect(edgeBar,0,23)).edge == 0);
+ assert(nearestEdge(host,NSOffsetRect(edgeBar,-45,0)).edge == 0);
+ assert(nearestEdge(host,NSOffsetRect(edgeBar,490,0)).edge == 0);
  [foldButton performClick:nil];assert(opened==0&&!summary.hidden&&panel.frame.size.height==40);
  PacerCapsuleSet(65);assert(!anchor.edge);PacerCapsuleSet(1);assert(anchor.edge==1&&anchor.ratio==.5);
  // Isolated delivery; do not post a real workspace or lock event.
@@ -40,6 +82,43 @@ int main(void){@autoreleasepool{[NSApplication sharedApplication];
  [fixture postNotificationName:NSWorkspaceSessionDidResignActiveNotification object:nil];
  [fixture postNotificationName:NSWorkspaceScreensDidWakeNotification object:nil];assert(!sessionActive&&screensAwake);
  [fixture postNotificationName:NSWorkspaceSessionDidBecomeActiveNotification object:nil];assert(sessionActive);
+ [fixture postNotificationName:NSWorkspaceDidHideApplicationNotification object:nil];
+ [fixture postNotificationName:NSWorkspaceDidUnhideApplicationNotification object:nil];
+ // Genie minimize/restore warp filtering: ignore transient bounding boxes, reveal on settle.
+ testing = 0; fixtureMode = NO;
+ data = (PacerGauge){1,0,0,0,80,90,10,20,30,40};
+ NSRect steady = NSMakeRect(300, 248, 700, 532);
+ processPolledHost(steady, 105543);
+ processPolledHost(steady, 105543);
+ assert(NSEqualRects(targetFrame, steady) && panel.visible);
+ // Dragging moves origin without size change -> tracks immediately.
+ NSRect dragged = NSMakeRect(340, 248, 700, 532);
+ processPolledHost(dragged, 105543);
+ assert(NSEqualRects(targetFrame, dragged) && !hostMinimizing);
+ // Genie minimize stretches width across consecutive samples -> hides immediately at frame 2.
+ processPolledHost(NSMakeRect(340, 248, 796, 532), 105543);
+ assert(NSEqualRects(targetFrame, dragged) && !hostMinimizing);
+ processPolledHost(NSMakeRect(340, 248, 1024, 532), 105543);
+ assert(hostMinimizing && NSIsEmptyRect(targetFrame) && !panel.visible);
+ // Mid-Genie frames must not re-show capsule.
+ processPolledHost(NSMakeRect(911, 400, 882, 467), 105543);
+ assert(hostMinimizing && !panel.visible);
+ processPolledHost(NSZeroRect, 0);
+ assert(!hostMinimizing && !panel.visible);
+ // Deminiaturize warp frames must wait until host settles back to window frame.
+ processPolledHost(NSMakeRect(1196, 300, 597, 371), 105543);
+ assert(!panel.visible && NSIsEmptyRect(targetFrame));
+ processPolledHost(NSMakeRect(543, 280, 1247, 533), 105543);
+ assert(!panel.visible && NSIsEmptyRect(targetFrame));
+ processPolledHost(dragged, 105543);
+ assert(NSEqualRects(targetFrame, dragged) && panel.visible);
+ // Zoom/tile resize (2 consecutive identical samples) settles cleanly without hiding.
+ NSRect zoomed = NSMakeRect(100, 100, 1200, 800);
+ processPolledHost(zoomed, 105543);
+ assert(NSEqualRects(targetFrame, dragged));
+ processPolledHost(zoomed, 105543);
+ assert(NSEqualRects(targetFrame, zoomed) && !hostMinimizing && panel.visible);
+ testing = 1; fixtureMode = YES;
  if(NSScreen.mainScreen){[panel setFrameOrigin:NSMakePoint(-100000,-100000)];constrain();assert(NSContainsRect((panel.screen?:NSScreen.mainScreen).visibleFrame,panel.frame));}
  data.ready=0;render();assert([summary.title isEqual:@"暂不可用"]&&!summary.toolTip&&!panel.visible);
  NSLog(@"AppKit capsule OK: three modes, percentage convention, attention, navigation, hidden unbound and privacy.");

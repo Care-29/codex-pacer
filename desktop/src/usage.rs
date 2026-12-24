@@ -257,6 +257,7 @@ mod tests {
     fn diagnostic_never_serializes_ids_or_permissions() {
         let data = sanitize(&who(), &who(), &wire(), &wire(), 100).unwrap();
         assert_eq!((data.five, data.week), (75., 10.));
+        assert_eq!((data.five_reset, data.week_reset), (190, 200));
         let v = serde_json::to_value(data).unwrap();
         assert_eq!(v.as_object().unwrap().len(), 5);
         assert!(!v.to_string().contains("synthetic"));
