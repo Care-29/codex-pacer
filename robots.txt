@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /codex-pacer/
+Sitemap: https://care-29.github.io/codex-pacer/sitemap.xml

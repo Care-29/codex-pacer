@@ -1,0 +1,13 @@
+# Codex Pacer
+> Codex Pacer is an open-source macOS floating companion for Codex desktop: five-hour and weekly usage monitoring, scheduled messages, quota protection and account-scoped history.
+
+v0.1.0 is an early preview for Apple Silicon macOS, locally verified on macOS 26.6.2; other systems and comprehensive real-account delivery are not verified. It is ad-hoc signed and not Apple notarized. Pacer schedules by chosen time or delay, not by the actual quota reset event. Native queue receipt does not prove model execution or completion. All preview media uses synthetic data; no live sends are shown.
+
+## Website
+- [中文网站与使用指南](https://care-29.github.io/codex-pacer/)
+- [English website and guide](https://care-29.github.io/codex-pacer/en/)
+- [Source repository](https://github.com/Care-29/codex-pacer)
+- [v0.1.0 release and caveats](https://github.com/Care-29/codex-pacer/releases/tag/v0.1.0)
+- [Apple Silicon DMG](https://github.com/Care-29/codex-pacer/releases/download/v0.1.0/Codex-Pacer-0.1.0-macos-arm64.dmg)
+- [SHA-256 checksums](https://github.com/Care-29/codex-pacer/releases/download/v0.1.0/SHA256SUMS)
+- [English architecture and privacy](https://github.com/Care-29/codex-pacer/blob/main/docs/HOW_IT_WORKS.en.md)
