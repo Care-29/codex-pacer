@@ -25,6 +25,8 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$binary" "$app/Contents/MacOS/codex-pacer-desktop"
 cp desktop/Info.local.plist "$app/Contents/Info.plist"
 cp desktop/icons/icon.icns "$app/Contents/Resources/icon.icns"
+# Original project license is distinct from the third-party attribution.
+cp LICENSE "$app/Contents/Resources/LICENSE"
 python3 scripts/collect-release-notices.py "$app/Contents/Resources/ThirdPartyNotices"
 codesign --force --sign - "$app"
 codesign --verify --strict --deep "$app"
@@ -36,4 +38,4 @@ hdiutil create -volname "Codex Pacer $version" -srcfolder "$stage" -format UDZO 
 hdiutil verify "$out/$name"
 (cd "$out" && shasum -a 256 "$name" > SHA256SUMS)
 printf 'Local release candidate: %s/%s\n' "$out" "$name"
-printf 'Ad-hoc signature only; not notarized or approved for public distribution.\n'
+printf 'Ad-hoc signature only; not notarized. Verify and review before distribution.\n'

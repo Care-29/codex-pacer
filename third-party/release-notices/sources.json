@@ -179,6 +179,16 @@
       "version": "1.2.2"
     }
   ],
+  "objc2_supplemental_review": {
+    "apple_sdk_terms": "https://www.apple.com/legal/sla/docs/xcode.pdf",
+    "later_canonical_commit": "ee9a7ada2131f5944b8750428e265c15632f2a19",
+    "legacy_origin_document": "https://github.com/madsmtm/objc2/blob/d7d2fa23ceaa5e6096c923b081040e5d81b3b9df/README.md",
+    "limitations": "Later canonical license files are not contents of earlier package revisions. Maintainer confirms older crate license fields apply, but does not certify sufficiency of the copyright notices for other contributors. The upstream policy retains Apple SDK-derived bindings uncertainty. Historical license texts are retained conservatively, not an assertion of relicensing or legal clearance.",
+    "maintainer_issue": "https://github.com/madsmtm/objc2/issues/826",
+    "older_license_removed_in_commit": "cfb199226661ec6e4939fcd7cd7531b3c5453076",
+    "older_retained_license_commit": "9961247c1a82027d6edbe6c516011b1363b9354c",
+    "relicense_issue_still_open": "https://github.com/madsmtm/objc2/issues/23"
+  },
   "sources": [
     {
       "dest": "alloc-stdlib-LICENSE",
@@ -270,6 +280,48 @@
       "ref": "5b344c367eeed81d1917f7c4d8e65b1adc16de12",
       "repo": "napi-rs/napi-rs",
       "sha": "7fe7e35eff46457f65a4e30a717fada632de9e03"
+    },
+    {
+      "dest": "objc2-canonical/LICENSE-MIT.txt",
+      "path": "LICENSE-MIT.txt",
+      "ref": "ee9a7ada2131f5944b8750428e265c15632f2a19",
+      "repo": "madsmtm/objc2",
+      "sha": "ce8c4c17fd88f6cf5f3720c08fa685434e3cbcbb"
+    },
+    {
+      "dest": "objc2-canonical/LICENSE-APACHE.txt",
+      "path": "LICENSE-APACHE.txt",
+      "ref": "ee9a7ada2131f5944b8750428e265c15632f2a19",
+      "repo": "madsmtm/objc2",
+      "sha": "367635181689ec6e1efadf43eaa48503acaf34a8"
+    },
+    {
+      "dest": "objc2-canonical/LICENSE-ZLIB.txt",
+      "path": "LICENSE-ZLIB.txt",
+      "ref": "ee9a7ada2131f5944b8750428e265c15632f2a19",
+      "repo": "madsmtm/objc2",
+      "sha": "e53b4121d96c9c337cc7fee57c0177e4a63b1da0"
+    },
+    {
+      "dest": "objc2-historical/rust-objc-LICENSE.txt",
+      "path": "LICENSE.txt",
+      "ref": "9961247c1a82027d6edbe6c516011b1363b9354c",
+      "repo": "madsmtm/objc2",
+      "sha": "e9ab3babc0d8602b83dccde8a462f8f3dc1e52ad"
+    },
+    {
+      "dest": "objc2-historical/dispatch2-LICENSE-MIT",
+      "path": "LICENSE-MIT",
+      "ref": "a7d82e59ea1bc19596c516e4addd6ee116e6339d",
+      "repo": "marysaka/dispatch2",
+      "sha": "468cd79a8f6e50f2b24558c41ed3abafa5bb40ae"
+    },
+    {
+      "dest": "objc2-historical/dispatch2-LICENSE-APACHE",
+      "path": "LICENSE-APACHE",
+      "ref": "a7d82e59ea1bc19596c516e4addd6ee116e6339d",
+      "repo": "marysaka/dispatch2",
+      "sha": "7a4a3ea2424c09fbe48d455aed1eaa94d9124835"
     }
   ]
 }

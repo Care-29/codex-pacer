@@ -152,10 +152,24 @@ def upstream(crate, version, directory):
     if kind == "upstream-license-text":
         return files, "Pinned upstream license", url + "LICENSE"
     if kind == "upstream-policy-only":
+        canonical = {"MIT": "LICENSE-MIT.txt", "Apache-2.0": "LICENSE-APACHE.txt",
+                     "Zlib": "LICENSE-ZLIB.txt"}
         for option in re.findall(r"MIT|Apache-2\.0|Zlib", item["license"]):
-            candidate = f"standard/{option}.txt"
+            for candidate in (f"standard/{option}.txt",
+                              f"objc2-canonical/{canonical[option]}"):
+                files[f"upstream/{candidate}"] = vendor_files[candidate]
+        # Retain the pre-2025 copyright-bearing MIT notice in this merged
+        # upstream repository. Additional dispatch2 origin notices are
+        # preserved separately. These are supplemental historical notices,
+        # not claims that the old package tarball contained the newer files.
+        historical = ["objc2-historical/rust-objc-LICENSE.txt"]
+        if crate == "dispatch2":
+            historical += ["objc2-historical/dispatch2-LICENSE-MIT",
+                           "objc2-historical/dispatch2-LICENSE-APACHE"]
+        for candidate in historical:
             files[f"upstream/{candidate}"] = vendor_files[candidate]
-        return files, "Upstream policy + standard text; copyright/SDK review", url + "LICENSE.md"
+        provenance = url + "LICENSE.md; later canonical and historical notices: upstream-provenance.json"
+        return files, "Pinned policy + later canonical + historical notices; contributor/SDK review", provenance
     if kind == "standard-text-and-source-header":
         source = (directory / "lib.rs").read_bytes()
         header = source.split(b"*/", 1)[0] + b"*/\n"
@@ -319,8 +333,9 @@ content = [
     "NOT A LEGAL CLEARANCE. A collected file may be a license policy/notice, not a complete set",
     "of copyright notices or terms; declared SPDX identifiers do not certify coverage.",
     "Do not publish before reviewing obligations, including upstream objc2's stated Apple SDK",
-    "derivative licensing uncertainty and MPL executable source availability. No Pacer license",
-    "is selected here. See the release preparation documentation for remaining approval gates.", "",
+    "derivative licensing uncertainty, remaining upstream contributor attribution uncertainty,",
+    "and MPL executable source availability. The inventory does not change Pacer\'s separate",
+    "project license. See README.md and upstream-provenance.json for exact upstream evidence.", "",
     "| Ecosystem | Scope | Entries |", "| --- | --- | ---: |",
 ]
 content.extend(f"| {e} | {g} | {n} |" for (e, g), n in sorted(counts.items()))
@@ -341,7 +356,8 @@ if hashlib.sha256(source.read_bytes()).hexdigest() != expected:
 (OUT / "source").mkdir()
 shutil.copyfile(source, OUT / "source" / source.name)
 shutil.copyfile(VENDORED / "sources.json", OUT / "upstream-provenance.json")
-shutil.copyfile(VENDORED / "README.md", OUT / "README.md")
+# Keep the bundled README link relative to the adjacent project MIT license.
+(OUT / "README.md").write_text((VENDORED / "README.md").read_text().replace("[MIT](../../LICENSE)", "[MIT](../LICENSE)"))
 content.extend(["", "## MPL source availability", "",
                 "The exact unmodified registry source archive for runtime candidate option-ext 0.2.0",
                 "is included at source/option-ext-0.2.0.crate; checksum checked against Cargo.lock.",

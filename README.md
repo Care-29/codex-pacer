@@ -6,6 +6,10 @@
 
 Codex Pacer 是 macOS 上的 Codex 桌面浮窗助手。即使 5 小时额度已经耗尽，只要账号和额度状态可核验，也可以先选好对话、写好下一步任务，按显示的预计重置时间安排稍后的定时消息。到点后 Pacer 复核额度和保护规则，符合条件才入队。它不增加额度，也不替代 Codex。
 
+**[下载 macOS DMG（Apple Silicon）](https://github.com/Care-29/codex-pacer/releases/download/v0.1.0/Codex-Pacer-0.1.0-macos-arm64.dmg)** · [SHA-256 校验文件](https://github.com/Care-29/codex-pacer/releases/download/v0.1.0/SHA256SUMS)
+
+> v0.1.0 早期预览：仅 ad-hoc 签名，未经过 Apple Developer ID 签名与公证，Gatekeeper 可能阻止打开。下载自本仓库并核验 SHA-256 后再判断是否使用。
+
 ## 主要功能
 
 - **提前安排下一轮工作**：额度耗尽时为可核验的指定对话排好定时消息；按预计重置后的本地时间或延时安排，入队前可编辑、暂停、恢复、取消。
@@ -30,11 +34,11 @@ Codex Pacer 是 macOS 上的 Codex 桌面浮窗助手。即使 5 小时额度已
 
 ## 快速开始：提前安排额度恢复后的工作
 
-**0.1.0 源码首发 · MIT 许可证**。目前仅发布源码，不提供正式签名和公证的 DMG 下载。
+**0.1.0 早期预览 · MIT 许可证**。提供 Apple Silicon DMG，Intel / universal 尚未验证。
 
 已核实环境：Apple Silicon Mac、macOS 26.6.2；Codex 桌面端在标准应用程序目录运行并已登录。Pacer 必须成功核验当前账号和双额度。其他 macOS 版本、Intel、Windows、Linux 及所有 Codex 版本兼容性尚未验证。
 
-1. 按下方步骤在 Apple Silicon macOS 本地构建应用；查看[发布说明](docs/RELEASE.md)了解本地构建和正式分发的区别。
+1. 从上方下载 DMG 和 SHA256SUMS，将其放在同一目录，执行 `shasum -a 256 -c SHA256SUMS` 核验后再打开 DMG，把 Codex Pacer 拖入应用程序并启动。若系统提醒开发者无法验证，先查看[安装注意事项](docs/USER_GUIDE.zh-CN.md#安装和连接)。
 2. 假设 5 小时额度已用完，Pacer 显示预计 21:00 重置（示例）。确认当前账号和额度可核验。
 3. 打开「新建定时消息」，选定已有对话，写好下一步工作，例如「继续完成剩余测试」；选择指定时间 21:05，确认原生排队说明并保存。
 4. 可开启额度保护并设置两个剩余阈值。保持 Mac 唤醒、Pacer 与 Codex 运行；到点后若额度仍不足或保护未解除，任务继续等待，恢复且其他检查通过后才入队。

@@ -4,7 +4,15 @@
 
 ## 安装和连接
 
-0.1.0 源码首发面向 Apple Silicon macOS，已在 macOS 26.6.2 完成本地构建。当前未提供公开 DMG 下载。正式签名、公证、干净系统和其他平台仍待核验，见[发布说明](RELEASE.md)。正式 DMG 打开后拖拽应用至 Applications，再打开；当前候选可能被 Gatekeeper 拒绝，不要降低系统安全设置。
+0.1.0 是 Apple Silicon macOS 早期预览；已在 macOS 26.6.2 构建并进行本地隔离验收，不承诺 Intel 或其他系统版本。下载 [DMG](https://github.com/Care-29/codex-pacer/releases/download/v0.1.0/Codex-Pacer-0.1.0-macos-arm64.dmg) 与 [SHA256SUMS](https://github.com/Care-29/codex-pacer/releases/download/v0.1.0/SHA256SUMS) 至同一目录，执行：
+
+```sh
+shasum -a 256 -c SHA256SUMS
+```
+
+校验成功后，双击 DMG，把 Codex Pacer 拖入 Applications（应用程序），弹出磁盘镜像，再尝试打开应用。
+
+**安全注意：** 此预览版仅 ad-hoc 签名，不是 Developer ID 签名，未经 Apple 公证；Gatekeeper 可能阻止打开。SHA-256 只用于验证下载内容是否一致，不是恶意软件检测或开发者身份认证。若系统仅提示开发者无法验证或 Apple 无法检查恶意软件，只有你确认本仓库是可信来源、已校验文件且愿意承担风险时，才考虑按 [Apple 官方说明](https://support.apple.com/zh-cn/102445) 在「系统设置 → 隐私与安全性」为单个应用选择「仍要打开」（如系统允许）。若文件校验失败、系统提示应用已损坏/存在恶意内容，或来源不确定，不要运行。不要关闭系统整体 Gatekeeper 防护。正式签名与公证仍待完成；见[发布说明](RELEASE.md)。
 
 Codex 桌面端需在标准安装目录以唯一符合条件的实例运行，并已登录。Pacer 不启动 Codex 或替你登录，也不使用独立 CLI 充当身份来源。普通启动无需 `--demo`；演示模式是模拟工作区。菜单栏图标唤回浮窗，右键选择语言、主题或退出。
 

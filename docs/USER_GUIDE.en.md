@@ -4,7 +4,15 @@
 
 ## Install and connect
 
-The 0.1.0 source release targets Apple Silicon macOS, built and verified locally on macOS 26.6.2. There is no public DMG download at present. Formal signing, notarization, clean-system and other platform validation are pending; see [release preparation](RELEASE.md). For a future distribution-ready DMG, open it and drag the application to Applications, then launch. Gatekeeper may reject the current candidate; do not weaken system security.
+Version 0.1.0 is an early preview for Apple Silicon macOS, built and locally validated on macOS 26.6.2. Intel and other operating system versions are not promised. Download the [DMG](https://github.com/Care-29/codex-pacer/releases/download/v0.1.0/Codex-Pacer-0.1.0-macos-arm64.dmg) and [SHA256SUMS](https://github.com/Care-29/codex-pacer/releases/download/v0.1.0/SHA256SUMS) into the same directory and run:
+
+```sh
+shasum -a 256 -c SHA256SUMS
+```
+
+After verification, open the DMG, drag Codex Pacer to Applications, eject the disk image, and try opening the app.
+
+**Security notice:** This preview is ad-hoc signed only, without Developer ID signing or Apple notarization. Gatekeeper may block it. SHA-256 checks content integrity, not malware or developer identity. If macOS only reports an unidentified developer or that Apple cannot check for malicious software, consider the per-app **Open Anyway** option in System Settings → Privacy & Security only if you trust this repository, have verified the file and accept the risk; follow [Apple’s official guidance](https://support.apple.com/en-us/102445), if permitted by your system. If the checksum fails, macOS reports damage or malicious content, or the source is uncertain, do not run it. Do not disable global Gatekeeper protections. Formal signing and notarization remain pending; see [release preparation](RELEASE.md).
 
 Codex desktop must run as a unique eligible instance from the standard Applications location and be signed in. Pacer does not launch Codex or sign you in, or trust a separately installed CLI as desktop identity. Ordinary launch requires no `--demo`; demo mode is simulation. Bring back the window from the menu bar, and use its context menu for themes, languages and quit.
 
