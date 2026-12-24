@@ -216,11 +216,15 @@ static void syncLocaleStrings(void) {
     if (knob) knob.toolTip = langId == 1 ? @"Drag capsule" : @"拖动浮窗";
     if (resizeGrip) resizeGrip.toolTip = langId == 1 ? @"Drag to resize" : @"拖动调整窗口大小";
 }
-static void constrain(void) {
-    NSScreen *screen=panel.screen?:NSScreen.mainScreen;if(!screen)return;
-    NSRect f=panel.frame, b=screen.visibleFrame;
+static NSRect constrainFrame(NSRect f, NSRect b) {
+    if (NSIsEmptyRect(b)) return f;
     f.origin.x=MAX(NSMinX(b),MIN(f.origin.x,NSMaxX(b)-f.size.width));
     f.origin.y=MAX(NSMinY(b),MIN(f.origin.y,NSMaxY(b)-f.size.height));
+    return f;
+}
+static void constrain(void) {
+    NSScreen *screen=panel.screen?:NSScreen.mainScreen;if(!screen)return;
+    NSRect f = constrainFrame(panel.frame, screen.visibleFrame);
     if(!NSEqualRects(f,panel.frame))[panel setFrame:f display:NO];
 }
 static CGFloat themeTopPad(void) {
@@ -522,10 +526,9 @@ static void renderCurrent(void) {
         CGFloat anchorTop = NSMaxY(base) - ((themeId == 2 && expanded) ? 14.0 : 0.0);
         frame = NSMakeRect(NSMinX(base), anchorTop - height, width, height);
     }
-    if (expanded) {
-        frame.origin.y = MAX(NSMinY(screen),MIN(frame.origin.y,NSMaxY(screen)-height));
-        frame.origin.x = MAX(NSMinX(screen),MIN(frame.origin.x,NSMaxX(screen)-width));
-    }
+    // Clamp the intended frame before applying it, so enlarging a bar near
+    // the screen edge never briefly moves it outside the visible work area.
+    frame = constrainFrame(frame, screen);
     CGFloat bw = themeId == 3 ? 1.5 : 1.0;
     CGFloat radius = expanded
         ? (themeId == 0 || themeId == 4 ? 10.0 : themeId == 3 ? 8.0 : 12.0)
@@ -585,6 +588,10 @@ static void renderCurrent(void) {
         panel.maxSize = NSMakeSize(width, height);
     }
     if (!expanded && !dragging) constrain();
+    // The host can move while the editor is expanded. Keep the fallback bar
+    // in sync with the actual displayed frame, not its pre-expansion position.
+    if (expanded && anchor.edge && !NSIsEmptyRect(host) && !dragging && !liveResizing && !dragSettling)
+        restingFrame = barAtDrop(panel.frame);
     syncExpandedLayout(expanded);
     if (mascotView) {
         mascotView.hidden = !data.ready;
@@ -724,9 +731,45 @@ static void render(void) {
     readHostFrame();
     renderCurrent();
 }
-static void save(void){
- NSRect bar = expanded ? restingFrame : panel.frame;
- if(!ephemeral)[NSUserDefaults.standardUserDefaults setObject:@{@"mode":@(mode),@"used":@(used),@"top":@(top),@"hidden":@(hidden),@"edge":@(anchor.edge),@"ratio":@(anchor.ratio),@"offsetY":@(anchor.offsetY),@"topLeft":NSStringFromPoint(NSMakePoint(NSMinX(bar), NSMaxY(bar))),@"customWidth":@(customWidth),@"customHeight":@(customEditorHeight),@"theme":@(themeId),@"lang":@(langId)} forKey:domain];
+static PacerAnchor anchorFromPreferences(NSDictionary *p) {
+    NSInteger e = [p[@"edge"] integerValue];
+    CGFloat ratio = [p[@"ratio"] doubleValue];
+    CGFloat dx = [p[@"offsetX"] doubleValue], dy = [p[@"offsetY"] doubleValue];
+    // Legacy preferences only stored the drag's vertical edge offset.
+    return (PacerAnchor){(e==1||e==3)?e:(e==2||e==4)?1:0,
+        isfinite(ratio) ? unit(ratio) : .5,
+        isfinite(dy) ? (p[@"offsetX"] ? dy : MAX(-edgeRange,MIN(edgeRange,dy))) : 0,
+        isfinite(dx) ? dx : 0};
+}
+static NSDictionary *capsulePreferences(void) {
+    NSRect bar = expanded ? restingFrame : panel.frame;
+    return @{@"mode":@(mode),@"used":@(used),@"top":@(top),@"hidden":@(hidden),@"edge":@(anchor.edge),@"ratio":@(anchor.ratio),@"offsetY":@(anchor.offsetY),@"offsetX":@(anchor.offsetX),@"topLeft":NSStringFromPoint(NSMakePoint(NSMinX(bar), NSMaxY(bar))),@"customWidth":@(customWidth),@"customHeight":@(customEditorHeight),@"theme":@(themeId),@"lang":@(langId)};
+}
+static void save(void) {
+    if (!ephemeral) [NSUserDefaults.standardUserDefaults setObject:capsulePreferences() forKey:domain];
+}
+// A preference change is anchored to the window the user is looking at.
+// When the dimensions change, preserve the left edge and the bar's top
+// (bottom for an upward-expanding panel). Only a screen constraint may move
+// that anchor. Explicit reattachment still docks at the requested edge.
+static void renderPreferences(NSRect before, BOOL preservePosition) {
+    readHostFrame();
+    if (preservePosition && !dragging && !liveResizing) {
+        NSSize size = collapsedSize();
+        NSRect bar = expanded ? barAtDrop(before) : NSMakeRect(NSMinX(before),
+            anchor.edge == 3 ? NSMinY(before) : NSMaxY(before) - size.height, size.width, size.height);
+        if (expanded) restingFrame = bar;
+        NSRect host = usableHost(targetFrame);
+        if (anchor.edge && !NSIsEmptyRect(host)) anchor = anchorForBar(host, bar, anchor.edge);
+    }
+    renderCurrent();
+    if (preservePosition && !dragging && !liveResizing) {
+        NSRect bar = expanded ? barAtDrop(panel.frame) : panel.frame;
+        if (expanded) restingFrame = bar;
+        NSRect host = usableHost(targetFrame);
+        if (anchor.edge && !NSIsEmptyRect(host)) anchor = anchorForBar(host, bar, anchor.edge);
+    }
+    save();
 }
 @implementation PacerButton {
     BOOL _hovered;
@@ -1378,6 +1421,8 @@ static void statusBarLeftClick(void) {
         PacerPresentMain();
     }
 }
+int PacerCapsulePrefs(void);
+void PacerCapsuleSet(int v);
 @interface PacerCapsuleActions:NSObject @end
 static PacerCapsuleActions *capsuleActions;
 @implementation PacerCapsuleActions
@@ -1388,7 +1433,7 @@ static PacerCapsuleActions *capsuleActions;
     navigate(1);
 }
 -(void)fold:(id)sender{(void)sender;if(expanded){PacerCollapse();return;}navigate(0);}
--(void)menu:(NSMenuItem*)sender{if(sender.tag==8){[self fold:sender];}else if(sender.tag==7){anchor=(PacerAnchor){anchor.edge?0:1,.5,0};render();save();navigate(9);}else if(sender.tag==3){hidden=YES;save();PacerCollapse();navigate(9);}else navigate((int)sender.tag);}
+-(void)menu:(NSMenuItem*)sender{if(sender.tag==8){[self fold:sender];}else if(sender.tag==7){PacerCapsuleSet(PacerCapsulePrefs() ^ 64);navigate(9);}else if(sender.tag==3){hidden=YES;save();PacerCollapse();navigate(9);}else navigate((int)sender.tag);}
 -(void)statusBarAction:(id)sender {
     (void)sender;
     NSEvent *ev = NSApp.currentEvent;
@@ -1480,8 +1525,7 @@ void PacerStartCapsule(void *window,int fixture,int persist,int test,void (*acti
  NSCAssert(NSThread.isMainThread,@"main thread");fixtureMode=fixture;ephemeral=!persist;testing=test;domain=fixture?@"FixtureCapsule":@"QuotaCapsule";navigate=action;
  NSDictionary *p=persist?[NSUserDefaults.standardUserDefaults dictionaryForKey:domain]:nil;
  if(p){mode=MAX(0,MIN(2,[p[@"mode"] intValue]));used=[p[@"used"] boolValue];top=[p[@"top"] boolValue];hidden=[p[@"hidden"] boolValue];
- if(p[@"edge"]){NSInteger e=[p[@"edge"] integerValue];anchor.edge=(e==1||e==3)?e:(e==2||e==4)?1:0;anchor.ratio=unit([p[@"ratio"] doubleValue]);
-    anchor.offsetY=MAX(-edgeRange,MIN(edgeRange,[p[@"offsetY"] doubleValue]));}
+ if(p[@"edge"]) anchor = anchorFromPreferences(p);
  if(p[@"customWidth"]){customWidth=[p[@"customWidth"] doubleValue];}
  if(p[@"customHeight"] && [p[@"customHeight"] doubleValue] >= 340){customEditorHeight=[p[@"customHeight"] doubleValue];}
  if(p[@"theme"]){themeId=MAX(0,MIN(5,[p[@"theme"] intValue]));}
@@ -1500,9 +1544,10 @@ void PacerStartCapsule(void *window,int fixture,int persist,int test,void (*acti
     panel.contentMinSize = NSMakeSize(1,1);
     [panel setFrame:initialFrame display:NO];
  panel.collectionBehavior=NSWindowCollectionBehaviorFullScreenAuxiliary;panel.releasedWhenClosed=NO;panel.hidesOnDeactivate=NO;panel.hasShadow=YES;panel.opaque=NO;panel.backgroundColor=NSColor.clearColor;
- if(persist && !anchor.edge){
+ if(persist){
+    // The saved actual bar is also the fallback until a docked host appears.
     if(p[@"topLeft"]) [panel setFrameTopLeftPoint:NSPointFromString(p[@"topLeft"])];
-    else [panel setFrameUsingName:domain];
+    else if(!anchor.edge) [panel setFrameUsingName:domain];
  }
  constrain();
  NSView *v=[[NSView alloc] initWithFrame:NSMakeRect(0,0,initial.width,initial.height)];
@@ -1571,7 +1616,11 @@ void PacerStartCapsule(void *window,int fixture,int persist,int test,void (*acti
      if (!testing && (!anchor.edge || hidden || !data.ready)) navigate(6);
      // Wait for the incoming application identity before changing levels.
  }];
- [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){(void)n;constrain();render();}];
+ [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
+     (void)n;constrain();
+     if (expanded && !anchor.edge) restingFrame = barAtDrop(panel.frame);
+     render();
+ }];
  [NSNotificationCenter.defaultCenter addObserverForName:NSWindowWillStartLiveResizeNotification object:panel queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){(void)n;if(expanded)liveResizing=YES;}];
  [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidResizeNotification object:panel queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){(void)n;if(transitioning){syncExpandedLayout(NO);}else if(expanded && !applyingFrame){if(liveResizing){customWidth=round(NSWidth(panel.frame));customEditorHeight=round(NSHeight(panel.frame)-currentBarHeight());}syncExpandedLayout(YES);}}];
  [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidEndLiveResizeNotification object:panel queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){(void)n;if(liveResizing){liveResizing=NO;if(expanded){customWidth=round(NSWidth(panel.frame));customEditorHeight=round(NSHeight(panel.frame)-currentBarHeight());save();}}}];
@@ -1587,10 +1636,26 @@ void PacerShowGauge(PacerGauge g) {
     });
 }
 int PacerCapsulePrefs(void){if(!NSThread.isMainThread){__block int n;dispatch_sync(dispatch_get_main_queue(),^{n=PacerCapsulePrefs();});return n;}return mode|((int)used<<2)|((int)top<<3)|((int)hidden<<4)|((int)(!anchor.edge)<<6);}
-void PacerCapsuleSet(int v){if(!NSThread.isMainThread){dispatch_sync(dispatch_get_main_queue(),^{PacerCapsuleSet(v);});return;}mode=v&3;used=(v&4)!=0;top=(v&8)!=0;hidden=(v&16)!=0;
- if(v&64)anchor.edge=0;else if(!anchor.edge)anchor=(PacerAnchor){1,.5,0};render();save();}
+void PacerCapsuleSet(int v) {
+    if(!NSThread.isMainThread){dispatch_sync(dispatch_get_main_queue(),^{PacerCapsuleSet(v);});return;}
+    NSRect before = panel.frame;
+    BOOL detach = (v & 64) != 0, reattach = !detach && !anchor.edge;
+    BOOL preserve = (detach && anchor.edge) || (mode != (v & 3)) || dragSettling;
+    if (preserve) stopDragSnapTimer();
+    mode=v&3;used=(v&4)!=0;top=(v&8)!=0;hidden=(v&16)!=0;
+    if(detach) anchor=(PacerAnchor){0,.5,0,0};
+    else if(reattach) anchor=(PacerAnchor){1,.5,0,0};
+    renderPreferences(before, preserve && !reattach);
+}
 int PacerCapsuleTheme(void){if(!NSThread.isMainThread){__block int n;dispatch_sync(dispatch_get_main_queue(),^{n=PacerCapsuleTheme();});return n;}return themeId;}
-void PacerCapsuleSetTheme(int t){if(!NSThread.isMainThread){dispatch_sync(dispatch_get_main_queue(),^{PacerCapsuleSetTheme(t);});return;}themeId=MAX(0,MIN(5,t));render();save();}
+void PacerCapsuleSetTheme(int t){if(!NSThread.isMainThread){dispatch_sync(dispatch_get_main_queue(),^{PacerCapsuleSetTheme(t);});return;}
+    NSRect before = panel.frame;
+    int next = MAX(0,MIN(5,t));
+    BOOL preserve = themeId != next || dragSettling;
+    if (preserve) stopDragSnapTimer();
+    themeId=next;
+    renderPreferences(before, preserve);
+}
 int PacerCapsuleLang(void){if(!NSThread.isMainThread){__block int n;dispatch_sync(dispatch_get_main_queue(),^{n=PacerCapsuleLang();});return n;}return langId;}
 void PacerCapsuleSetLang(int l){if(!NSThread.isMainThread){dispatch_sync(dispatch_get_main_queue(),^{PacerCapsuleSetLang(l);});return;}langId=l==1?1:0;syncLocaleStrings();render();save();}
 int PacerGaugeTest(void){if(!NSThread.isMainThread){__block int n;dispatch_sync(dispatch_get_main_queue(),^{n=PacerGaugeTest();});return n;}if(!testing||!data.ready)return 0;return [summary.title containsString:@"5h"]&&[summary.title containsString:@"周"]&&summary.toolTip.length>0;}

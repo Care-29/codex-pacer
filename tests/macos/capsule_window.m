@@ -364,6 +364,23 @@ int main(void) {
         click(foldButton);
         assert(!expanded);
         checkDock(host);
+        // Detaching an open panel after the host moves must keep its actual
+        // screen coordinates, not restore the frame captured on expansion.
+        click(foldButton);
+        assert(expanded);
+        [host setFrame:NSOffsetRect(base, 36, -12) display:YES];
+        trackFrame(host.frame);
+        NSRect beforeDetach = panel.frame;
+        PacerCapsuleSet(PacerCapsulePrefs() | 64);
+        assert(!anchor.edge && NSEqualRects(beforeDetach, panel.frame));
+        [host setFrame:base display:YES];
+        trackFrame(host.frame);
+        render();
+        assert(NSEqualRects(beforeDetach, panel.frame));
+        click(foldButton);
+        PacerCapsuleSet(PacerCapsulePrefs() & ~64);
+        assert(anchor.edge==1);
+        checkDock(host);
         trackFrame(NSScreen.mainScreen.frame);
         assert(NSContainsRect(visible,panel.frame));
         sessionActive=NO;

@@ -1,7 +1,7 @@
 // All frames are in AppKit points. edge 0 is detached, 1 is top, 3 is bottom.
-typedef struct { NSInteger edge; CGFloat ratio, offsetY; } PacerAnchor;
+typedef struct { NSInteger edge; CGFloat ratio, offsetY, offsetX; } PacerAnchor;
 static const CGFloat edgeRange = 22;
-static PacerAnchor anchor={1,.5,0};
+static PacerAnchor anchor={1,.5,0,0};
 static NSRect targetFrame;
 static NSInteger targetWindowNumber;
 static BOOL targetNeedsOrdering;
@@ -13,19 +13,30 @@ static NSRect docked(NSRect host, NSSize size, PacerAnchor a){
     CGFloat dx=MAX(0,host.size.width-size.width),dy=MAX(0,host.size.height-size.height);
     CGFloat x=a.ratio*dx;
     CGFloat y=(a.edge==3?0:1)*dy;
-    return NSMakeRect(round(NSMinX(host)+x),round(NSMinY(host)+y)+a.offsetY,size.width,size.height);
+    return NSMakeRect(round(NSMinX(host)+x)+a.offsetX,round(NSMinY(host)+y)+a.offsetY,size.width,size.height);
+}
+// Resizing a docked bar is not a new drag: preserve its screen anchor,
+// including a bar that becomes wider than the available horizontal travel.
+// Keep the relative ratio bounded and store the small residual separately.
+static PacerAnchor anchorForBar(NSRect host, NSRect bar, NSInteger edge) {
+    CGFloat travel = MAX(0, NSWidth(host) - NSWidth(bar));
+    PacerAnchor a = {edge, travel > 0 ? unit((NSMinX(bar)-NSMinX(host))/travel) : .5, 0, 0};
+    NSRect predicted = docked(host, bar.size, a);
+    a.offsetX = NSMinX(bar) - NSMinX(predicted);
+    a.offsetY = NSMinY(bar) - NSMinY(predicted);
+    return a;
 }
 static PacerAnchor nearestEdge(NSRect host,NSRect f){
     // Only attach if the anchor can reproduce the actual drop position.
     // Clamping a ratio outside the host would pull the window sideways.
     if (NSIsEmptyRect(host) || NSMinX(f) < NSMinX(host) || NSMaxX(f) > NSMaxX(host))
-        return (PacerAnchor){0,.5,0};
+        return (PacerAnchor){0,.5,0,0};
     CGFloat top = NSMaxY(f)-NSMaxY(host), bottom = NSMinY(f)-NSMinY(host);
     BOOL atTop = fabs(top) <= fabs(bottom);
     CGFloat offset = atTop ? top : bottom;
-    if (fabs(offset) > edgeRange) return (PacerAnchor){0,.5,0};
+    if (fabs(offset) > edgeRange) return (PacerAnchor){0,.5,0,0};
     CGFloat travel = NSWidth(host)-NSWidth(f);
-    return (PacerAnchor){atTop ? 1 : 3, travel > 0 ? (NSMinX(f)-NSMinX(host))/travel : .5, offset};
+    return (PacerAnchor){atTop ? 1 : 3, travel > 0 ? (NSMinX(f)-NSMinX(host))/travel : .5, offset,0};
 }
 // The number is only for window ordering, never for identifying a thread.
 static NSRect workspaceFrame(NSArray *rows, pid_t pid, NSInteger *number) {
