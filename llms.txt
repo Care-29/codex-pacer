@@ -14,3 +14,6 @@ Current main source prefers scoped App Server thread/list metadata for locally v
 - [SHA-256 checksums](https://github.com/Care-29/codex-pacer/releases/download/v0.1.0/SHA256SUMS)
 - [工作原理：接入、读取及原生队列提交](https://github.com/Care-29/codex-pacer/blob/main/docs/HOW_IT_WORKS.zh-CN.md)
 - [How it connects, reads and submits native queued messages](https://github.com/Care-29/codex-pacer/blob/main/docs/HOW_IT_WORKS.en.md)
+
+- [性能与资源占用](https://github.com/Care-29/codex-pacer/blob/main/docs/PERFORMANCE.zh-CN.md)
+- [Performance and resource measurements](https://github.com/Care-29/codex-pacer/blob/main/docs/PERFORMANCE.en.md)
