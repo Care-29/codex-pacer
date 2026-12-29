@@ -1309,7 +1309,7 @@ static void drawMascot(Gdiplus::Graphics& g, float ox, float oy, float boxW, flo
     if (alpha == 0) return;
     if (th == 0) { // Pixel Monster (crisp unsmoothed pixel squares)
         static const uint16_t rows[8] = {
-            0x0104, 0x0088, 0x01FC, 0x036E, 0x07FF, 0x05FD, 0x0505, 0x00D8
+            0x0104, 0x0088, 0x01FC, 0x0376, 0x07FF, 0x05FD, 0x0505, 0x00D8
         };
         const auto oldSmooth = g.GetSmoothingMode();
         const auto oldOffset = g.GetPixelOffsetMode();
@@ -1688,7 +1688,7 @@ static void drawBarContents(HDC memDc, int cw, int ch, unsigned dpi) {
                 const float detW = std::min(static_cast<float>(cw - px(20, dpi)), static_cast<float>(px(360, dpi)));
                 const float detX = std::max(static_cast<float>(px(10, dpi)), sumCenterX - detW * 0.5f);
                 g.DrawString(detailText, -1, &smallFont,
-                    Gdiplus::RectF(detX, fRowH - static_cast<float>(px(4, dpi)), detW, static_cast<float>(px(22, dpi))),
+                    Gdiplus::RectF(detX, fRowH - static_cast<float>(px(6, dpi)), detW, static_cast<float>(px(22, dpi))),
                     &fmtCenter, &detB);
             }
         }
