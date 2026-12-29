@@ -2,7 +2,13 @@
 
 [中文首页](../README.zh-CN.md) · [English home](../README.md) · [中文官网](https://care-29.github.io/codex-pacer/) · [English website](https://care-29.github.io/codex-pacer/en/)
 
-## 0.1.0 early preview / 0.1.0 早期预览
+## Windows x64 · Preview 1 / 预览版
+
+[Windows x64 EXE](https://github.com/Care-29/codex-pacer/releases/download/v0.1.0-windows.1/Codex-Pacer-0.1.0-windows-x64-setup.exe) · [SHA-256](https://github.com/Care-29/codex-pacer/releases/download/v0.1.0-windows.1/SHA256SUMS) · [Release notes](https://github.com/Care-29/codex-pacer/releases/tag/v0.1.0-windows.1)
+
+Unsigned per-user installer. Requires WebView2. [Installation](USER_GUIDE.en.md#windows-x64) · 未签名的当前用户安装包，需 WebView2。[安装说明](USER_GUIDE.zh-CN.md#windows-x64) · [验证范围](WINDOWS_BRIDGE.md)
+
+## macOS · 0.1.0 early preview / 0.1.0 早期预览
 
 **[GitHub pre-release v0.1.0](https://github.com/Care-29/codex-pacer/releases/tag/v0.1.0)** · [Apple Silicon macOS DMG](https://github.com/Care-29/codex-pacer/releases/download/v0.1.0/Codex-Pacer-0.1.0-macos-arm64.dmg) · [SHA256SUMS](https://github.com/Care-29/codex-pacer/releases/download/v0.1.0/SHA256SUMS)
 
@@ -14,6 +20,7 @@ Project-owned code is licensed under [MIT](../LICENSE). The downloadable DMG con
 
 | Version / 版本 | Status / 状态 | Platform / 平台 | Downloads / 下载 |
 | --- | --- | --- | --- |
+| v0.1.0-windows.1 | Preview / 预览版 | Windows x64 | [Windows x64 EXE](https://github.com/Care-29/codex-pacer/releases/download/v0.1.0-windows.1/Codex-Pacer-0.1.0-windows-x64-setup.exe) · [SHA-256](https://github.com/Care-29/codex-pacer/releases/download/v0.1.0-windows.1/SHA256SUMS) · [Release notes](https://github.com/Care-29/codex-pacer/releases/tag/v0.1.0-windows.1) |
 | v0.1.0 | Early preview / 早期预览 | macOS Apple Silicon (arm64) | [DMG](https://github.com/Care-29/codex-pacer/releases/download/v0.1.0/Codex-Pacer-0.1.0-macos-arm64.dmg) · [SHA-256](https://github.com/Care-29/codex-pacer/releases/download/v0.1.0/SHA256SUMS) · [Release notes](https://github.com/Care-29/codex-pacer/releases/tag/v0.1.0) |
 
 | Platform | Verification / 验证状态 |
@@ -21,11 +28,12 @@ Project-owned code is licensed under [MIT](../LICENSE). The downloadable DMG con
 | Apple Silicon macOS 26.6.2 | Local build, mounting and isolated smoke tests passed / 本地构建、挂载与隔离 smoke 通过 |
 | Other Apple Silicon macOS versions | Not yet verified / 尚未验证 |
 | Intel Mac (x86_64), universal | No published build / 暂无可下载构建 |
-| Windows, Linux | Not supported by this release / 本版本不支持 |
+| Windows x64 | Install, simulated UI and background checks, uninstall passed / 安装、界面与后台模拟测试及卸载通过 |
+| Linux | Not supported by this release / 本版本不支持 |
 
 **What's included / 本版功能：** Five-hour and weekly usage monitoring; plan the next task when usage runs out; scheduled messages by a chosen time or delay; dual threshold protection; account-scoped history; floating-window themes, compact/ring states and bilingual UI. / 双额度查看、额度耗尽时提前安排下一轮工作、指定时间或延时消息、双额度保护、消息历史、浮窗主题与收起/双环形态、中英文界面。This is scheduled-time planning around the displayed estimated reset, not a true reset-event trigger. / 这是按预计重置时间安排的定时计划，并非真实重置事件触发。
 
-## Download and install / 下载与安装
+## macOS download and install / macOS 下载与安装
 
 Download the DMG and checksum file from the links above, save both in the same directory and verify:
 

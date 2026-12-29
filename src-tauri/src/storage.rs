@@ -70,6 +70,49 @@ impl Store {
             rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?)
     }
+    #[cfg(windows)]
+    pub fn open_private(dir: &Path) -> Result<Self> {
+        use std::fs::{self, OpenOptions};
+        use std::os::windows::{
+            fs::{MetadataExt, OpenOptionsExt},
+            io::AsRawHandle,
+        };
+        use windows_sys::Win32::Storage::FileSystem::*;
+        // The caller uses the current user's LocalAppData. Inherit its ACL.
+        match fs::create_dir(dir) {
+            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(Error::Storage),
+            _ => {}
+        }
+        let meta = fs::symlink_metadata(dir).map_err(|_| Error::Storage)?;
+        if !meta.is_dir() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(Error::Invalid);
+        }
+        let path = dir.join("tasks.sqlite3");
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .open(&path)
+            .map_err(|_| Error::Storage)?;
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        // Keep the handle open without delete sharing until SQLite has opened it.
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0
+            || info.nNumberOfLinks != 1
+            || info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)
+                != 0
+        {
+            return Err(Error::Invalid);
+        }
+        let db = Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        drop(file);
+        Self::init(db)
+    }
     fn init(mut db: Connection) -> Result<Self> {
         db.busy_timeout(std::time::Duration::from_secs(3))?;
         db.pragma_update(None, "foreign_keys", "ON")?;

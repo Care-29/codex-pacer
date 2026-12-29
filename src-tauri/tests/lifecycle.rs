@@ -127,13 +127,16 @@ fn process_restart_and_window_reload_are_not_delivery_attempts() {
 #[test]
 fn existing_foreign_or_newer_database_is_never_initialized() {
     use rusqlite::Connection;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     let tmp = tempdir().unwrap();
     let path = tmp.path().join("db");
     fs::create_dir(&path).unwrap();
+    #[cfg(unix)]
     fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
     let file = path.join("tasks.sqlite3");
     let db = Connection::open(&file).unwrap();
+    #[cfg(unix)]
     fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
     db.execute("CREATE TABLE unrelated(x TEXT)", []).unwrap();
     assert!(matches!(
@@ -155,6 +158,7 @@ fn existing_foreign_or_newer_database_is_never_initialized() {
         0
     );
 }
+#[cfg(unix)]
 #[test]
 fn rejects_symlinks_or_public_database_directory() {
     use std::os::unix::fs::{symlink, PermissionsExt};
@@ -166,4 +170,14 @@ fn rejects_symlinks_or_public_database_directory() {
     assert!(matches!(Store::open_private(&alias), Err(Error::Invalid)));
     fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
     assert!(matches!(Store::open_private(&p), Err(Error::Invalid)));
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_rejects_shared_database_file() {
+    let tmp = tempdir().unwrap();
+    let dir = tmp.path().join("private");
+    drop(Store::open_private(&dir).unwrap());
+    fs::hard_link(dir.join("tasks.sqlite3"), tmp.path().join("alias")).unwrap();
+    assert!(matches!(Store::open_private(&dir), Err(Error::Invalid)));
 }

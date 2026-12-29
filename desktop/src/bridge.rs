@@ -1,4 +1,4 @@
-//! macOS desktop account evidence + bounded private stdio transport.
+//! Desktop account evidence + bounded private stdio transport.
 //! Only queue/add writes to Codex. Never start a GUI or resume a thread.
 use crate::{
     background::now,
@@ -8,7 +8,7 @@ use codex_pacer_core::{quota::Diagnostic, Attempt};
 use rusqlite::{params, Connection, OpenFlags};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::{path::PathBuf, time::Duration};
+use std::time::Duration;
 pub type Res<T> = Result<T, &'static str>;
 mod rpc_directory;
 pub mod sidebar;
@@ -52,7 +52,10 @@ pub struct Verified {
 }
 
 fn db(file: &str) -> Res<Connection> {
-    let path = PathBuf::from(std::env::var_os("HOME").ok_or("home")?)
+    #[cfg(windows)]
+    let path = crate::windows::home()?.join(file);
+    #[cfg(unix)]
+    let path = std::path::PathBuf::from(std::env::var_os("HOME").ok_or("home")?)
         .join(".codex")
         .join(file);
     let c = Connection::open_with_flags(
@@ -336,6 +339,8 @@ pub fn submit(
             {
                 return Err("login");
             }
+            #[cfg(windows)]
+            crate::windows::verify_instance(v.owner.pid)?;
             let (a, body) = claim(&v)?;
             if a.target != target || host()? != v.owner || !eligible(&v) {
                 return Err("unknown");

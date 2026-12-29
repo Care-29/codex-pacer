@@ -35,8 +35,22 @@ extern "C" {
     fn PacerCapsuleSetTheme(v: i32);
     fn PacerCapsuleLang() -> i32;
     fn PacerCapsuleSetLang(v: i32);
+    #[cfg(target_os = "macos")]
     fn PacerPresentMain();
+    #[cfg(target_os = "macos")]
     fn PacerCollapse();
+    #[cfg(windows)]
+    fn PacerCanHide() -> i32;
+    #[cfg(windows)]
+    fn PacerSetHostPid(pid: i32);
+    #[cfg(windows)]
+    fn PacerPreparePresent();
+    #[cfg(windows)]
+    fn PacerBeginCollapse() -> i32;
+    #[cfg(windows)]
+    fn PacerAfterCollapse();
+    #[cfg(windows)]
+    fn PacerSyncOrder();
     fn PacerCheckClickAdd() -> i32;
     fn PacerGaugeTest() -> i32;
     fn PacerSetEditing(editing: i32);
@@ -52,15 +66,56 @@ pub fn take_panel_action() -> i32 {
 }
 
 pub fn present(app: &tauri::AppHandle) {
+    // Go through Tao so its visibility flags stay in sync with the HWND.
+    #[cfg(windows)]
+    if let Some(window) = app.get_webview_window("main") {
+        // Guard notices can originate on the background worker. The Win32
+        // dropdown state and both window handles belong to the UI thread.
+        let _ = app.run_on_main_thread(move || {
+            unsafe { PacerPreparePresent() };
+            let _ = window.show();
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+            unsafe { PacerSyncOrder() };
+        });
+    }
+    #[cfg(target_os = "macos")]
     let _ = app.run_on_main_thread(|| unsafe { PacerPresentMain() });
 }
+fn hide_now(app: &tauri::AppHandle) {
+    #[cfg(windows)]
+    if let Some(window) = app.get_webview_window("main") {
+        if unsafe { PacerCanHide() } != 0 {
+            let _ = window.hide();
+        } else {
+            let _ = window.minimize();
+        }
+        unsafe { PacerAfterCollapse() };
+    }
+}
 pub fn collapse(app: &tauri::AppHandle) {
+    #[cfg(windows)]
+    if app.get_webview_window("main").is_some() {
+        if unsafe { PacerBeginCollapse() } != 0 {
+            return;
+        }
+        hide_now(app);
+    }
+    #[cfg(target_os = "macos")]
     let _ = app.run_on_main_thread(|| unsafe { PacerCollapse() });
 }
 extern "C" fn open(action: i32) {
     if let Some(a) = APP.get() {
         if action == 9 {
             let _ = a.emit("pacer-capsule-changed", ());
+            return;
+        }
+        if action == 8 {
+            hide_now(a);
+            return;
+        }
+        if action == 7 {
+            collapse(a);
             return;
         }
         if action == 6 {
@@ -99,10 +154,21 @@ extern "C" fn open(action: i32) {
 }
 pub fn start(app: tauri::AppHandle, demo: bool, persist: bool, test: bool) {
     let window = app.get_webview_window("main").expect("main window");
+    #[cfg(windows)]
+    let native = window.hwnd().expect("Windows handle").0;
+    #[cfg(target_os = "macos")]
     let native = window.ns_window().expect("macOS window");
     if APP.set(app).is_ok() {
         unsafe { PacerStartCapsule(native, demo.into(), persist.into(), test.into(), open) }
+        #[cfg(windows)]
+        if !test {
+            present(window.app_handle());
+        }
     }
+}
+#[cfg(windows)]
+pub fn set_host_pid(pid: i32) {
+    unsafe { PacerSetHostPid(pid.max(0)) };
 }
 pub fn clear() {
     PENDING.store(0, Ordering::Release);
@@ -306,4 +372,12 @@ pub fn panel_check_minimized(
     check: tauri::State<super::PanelCheck>,
 ) -> bool {
     check.0 && window.is_minimized().unwrap_or(false)
+}
+
+#[tauri::command]
+pub fn panel_check_hidden(
+    window: tauri::WebviewWindow,
+    check: tauri::State<super::PanelCheck>,
+) -> bool {
+    check.0 && matches!(window.is_visible(), Ok(false))
 }

@@ -1,3 +1,8 @@
+#![cfg_attr(
+    all(windows, not(debug_assertions), not(test)),
+    windows_subsystem = "windows"
+)]
+
 use codex_pacer_core::{Epoch, Error, Runtime, Snapshot, Store};
 use std::sync::Mutex;
 use tauri::{Manager, State};
@@ -9,6 +14,8 @@ mod diagnostics;
 mod live;
 mod power;
 mod usage;
+#[cfg(windows)]
+mod windows;
 use capsule::{
     capsule_locale, capsule_prefs, capsule_smoke, capsule_theme, set_capsule_locale,
     set_capsule_prefs, set_capsule_theme,
@@ -22,7 +29,6 @@ use guarddesk::{
     fixture_enable_notifications, fixture_guard_reply, fixture_set_inputs, fixture_set_rules,
     fixture_settings, inspect_rules, quota_recovery, refresh_quota,
 };
-#[cfg(target_os = "macos")]
 mod lifecycle;
 use background::{fixture_report, save_editor, task_action};
 
@@ -103,7 +109,10 @@ fn finish_smoke(
         );
         app.exit(0);
     } else {
-        eprintln!("pacer ui smoke: failed ({})", stage.as_deref().unwrap_or("unknown"));
+        eprintln!(
+            "pacer ui smoke: failed ({})",
+            stage.as_deref().unwrap_or("unknown")
+        );
         app.exit(2);
     }
     Ok(())
@@ -283,6 +292,20 @@ fn remove_task(
         .map_err(code)
 }
 fn main() {
+    #[cfg(windows)]
+    if std::env::args().any(|s| s == "--bridge-smoke") {
+        match bridge::host().and_then(bridge::poll) {
+            Ok(v) => println!(
+                "Desktop account and quota verified. Directory has targets: {}",
+                !v.threads.is_empty()
+            ),
+            Err(reason) => {
+                eprintln!("Read-only bridge check failed: {reason}");
+                std::process::exit(2);
+            }
+        }
+        return;
+    }
     let bg_smoke = std::env::args().any(|s| s == "--background-smoke");
     let persistent = std::env::args().any(|s| s == "--demo-saved");
     let smoke = std::env::args().skip(1).any(|s| s == "--ui-smoke");
@@ -291,6 +314,16 @@ fn main() {
     let panel_check_mode = !demo && !usage_check && std::env::args().any(|s| s == "--panel-smoke");
     let mut ctx = tauri::generate_context!();
     for w in &mut ctx.config_mut().app.windows {
+        #[cfg(windows)]
+        if !(smoke || bg_smoke || usage_check || panel_check_mode) {
+            // Tao reapplies its cached window styles on show and focus.
+            // Keep decorations off while allowing native borderless resizing
+            // handled by panelSubclassProc in native/windows/panel.cpp.
+            w.decorations = false;
+            w.resizable = true;
+            w.shadow = true;
+            w.skip_taskbar = true;
+        }
         w.visible = false;
         w.focus = false;
         // Only the invisible UI harness needs JS to run continuously. Normal hidden
@@ -352,10 +385,15 @@ fn main() {
             } else {
                 let base = app.path().app_local_data_dir()?;
                 std::fs::create_dir_all(&base)?;
-                let dir = base.join(if persistent { "fixture-demo" } else { "private" });
+                let dir = base.join(if persistent {
+                    "fixture-demo"
+                } else {
+                    "private"
+                });
                 // Do not migrate a database still held by an older running actor.
                 let lock = saved_lock::acquire(&dir)?;
-                let store = Store::open_private(&dir).map_err(|e| std::io::Error::other(code(e)))?;
+                let store =
+                    Store::open_private(&dir).map_err(|e| std::io::Error::other(code(e)))?;
                 app.manage(lock);
                 store
             };
@@ -405,7 +443,6 @@ fn main() {
                     let _ = w.close();
                 });
             }
-            #[cfg(target_os = "macos")]
             if !demo {
                 lifecycle::start(app.handle().clone());
                 if !usage_check {
@@ -419,6 +456,7 @@ fn main() {
             capsule::set_panel_editing,
             capsule::panel_add_enabled,
             capsule::panel_check_minimized,
+            capsule::panel_check_hidden,
             capsule::panel_check_minimize,
             capsule::panel_press_add,
             capsule::panel_is_front,
@@ -530,7 +568,13 @@ mod tests {
                     cmd: cmd.into(),
                     callback: tauri::ipc::CallbackFn(0),
                     error: tauri::ipc::CallbackFn(1),
-                    url: "tauri://localhost".parse().unwrap(),
+                    url: if cfg!(windows) {
+                        "http://tauri.localhost"
+                    } else {
+                        "tauri://localhost"
+                    }
+                    .parse()
+                    .unwrap(),
                     body: tauri::ipc::InvokeBody::Json(body),
                     headers: Default::default(),
                     invoke_key: INVOKE_KEY.into(),

@@ -7,12 +7,17 @@
 <p align="center">
   <a href="https://github.com/Care-29/codex-pacer/releases/download/v0.1.0/Codex-Pacer-0.1.0-macos-arm64.dmg"><strong>⬇ 下载 DMG · Apple Silicon</strong></a>
   &nbsp;·&nbsp; <a href="https://github.com/Care-29/codex-pacer/releases/tag/v0.1.0">版本发布页</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Care-29/codex-pacer/releases/download/v0.1.0/SHA256SUMS">SHA-256</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Care-29/codex-pacer/releases/download/v0.1.0/SHA256SUMS">SHA-256</a><br>
+  <a href="https://github.com/Care-29/codex-pacer/releases/download/v0.1.0-windows.1/Codex-Pacer-0.1.0-windows-x64-setup.exe"><strong>⬇ 下载 EXE · Windows x64</strong></a>
+  &nbsp;·&nbsp; <a href="https://github.com/Care-29/codex-pacer/releases/tag/v0.1.0-windows.1">版本发布页</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Care-29/codex-pacer/releases/download/v0.1.0-windows.1/SHA256SUMS">SHA-256</a>
 </p>
-<p align="center"><code>v0.1.0</code> · 早期预览 · Apple Silicon macOS · <a href="LICENSE">MIT</a></p>
+<p align="center"><code>v0.1.0</code> · 早期预览 · Apple Silicon macOS · Windows x64 · <a href="LICENSE">MIT</a></p>
 <p align="center"><a href="https://care-29.github.io/codex-pacer/"><strong>官网 / 使用文档</strong></a> · <a href="README.md">English</a> · <a href="docs/USER_GUIDE.zh-CN.md">使用手册</a> · <a href="docs/RELEASE.md">版本与安装</a> · <a href="docs/HOW_IT_WORKS.zh-CN.md">工作原理</a></p>
 
-> 早期预览采用 ad-hoc 签名，未经 Apple 公证。Gatekeeper 可能阻止打开；核验下载 SHA-256 并阅读[安装注意事项](docs/USER_GUIDE.zh-CN.md#安装和连接)后再判断是否使用。已实测 Apple Silicon / macOS 26.6.2。
+> **Windows x64** · 安装包未签名，需要 WebView2。请先打开 Microsoft Store 版 Codex 并登录。
+>
+> **macOS** · 早期预览采用 ad-hoc 签名，未经 Apple 公证。Gatekeeper 可能阻止打开；核验下载 SHA-256 并阅读[安装注意事项](docs/USER_GUIDE.zh-CN.md#安装和连接)后再判断是否使用。已实测 Apple Silicon / macOS 26.6.2。
 
 ## 界面预览
 
@@ -36,9 +41,23 @@
 
 ## 快速开始：提前安排额度恢复后的工作
 
+### Windows x64
+
+[Windows x64 EXE](https://github.com/Care-29/codex-pacer/releases/download/v0.1.0-windows.1/Codex-Pacer-0.1.0-windows-x64-setup.exe) · [SHA-256](https://github.com/Care-29/codex-pacer/releases/download/v0.1.0-windows.1/SHA256SUMS) · [发布说明](https://github.com/Care-29/codex-pacer/releases/tag/v0.1.0-windows.1)
+
+在下载目录打开 PowerShell，运行以下命令。将结果与 Windows 校验文件中的值对照，一致后双击安装包。
+
+```powershell
+Get-FileHash .\Codex-Pacer-0.1.0-windows-x64-setup.exe -Algorithm SHA256
+```
+
+[Windows 使用与构建说明](docs/WINDOWS_BRIDGE.md)
+
+### macOS · Apple Silicon
+
 **0.1.0 早期预览 · MIT 许可证**。提供 Apple Silicon DMG，Intel / universal 尚未验证。
 
-已核实环境：Apple Silicon Mac、macOS 26.6.2；Codex 桌面端在标准应用程序目录运行并已登录。Pacer 必须成功核验当前账号和双额度。其他 macOS 版本、Intel、Windows、Linux 及所有 Codex 版本兼容性尚未验证。
+已核实环境：Apple Silicon Mac、macOS 26.6.2；Codex 桌面端在标准应用程序目录运行并已登录。Pacer 必须成功核验当前账号和双额度。其他 macOS 版本、Intel、Linux 及所有 Codex 版本兼容性尚未验证。
 
 1. 从上方下载 DMG 和 SHA256SUMS，将其放在同一目录，执行 `shasum -a 256 -c SHA256SUMS` 核验后再打开 DMG，把 Codex Pacer 拖入应用程序并启动。若系统提醒开发者无法验证，先查看[安装注意事项](docs/USER_GUIDE.zh-CN.md#安装和连接)。
 2. 假设 5 小时额度已用完，Pacer 显示预计 21:00 重置（示例）。确认当前账号和额度可核验。

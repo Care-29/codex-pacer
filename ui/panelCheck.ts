@@ -221,7 +221,7 @@ export async function checkPanel(view: LiveView) {
   find('← 返回主页')!.click();
   await until(() => !!find('＋ 新建定时消息'));
   await invoke('panel_check_minimize', { hide: true });
-  if (await invoke<boolean>('panel_is_front')) throw Error('hide');
+  await waitWindow('panel_check_hidden', 'hide');
   await invoke('panel_press_add');
   await waitWindow('panel_is_front', 'panel_after_hide');
   find('← 返回主页')!.click();

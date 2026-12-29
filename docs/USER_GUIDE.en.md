@@ -4,6 +4,18 @@
 
 ## Install and connect
 
+### Windows x64
+
+[Windows x64 EXE](https://github.com/Care-29/codex-pacer/releases/download/v0.1.0-windows.1/Codex-Pacer-0.1.0-windows-x64-setup.exe) · [SHA-256](https://github.com/Care-29/codex-pacer/releases/download/v0.1.0-windows.1/SHA256SUMS) · [Release notes](https://github.com/Care-29/codex-pacer/releases/tag/v0.1.0-windows.1)
+
+The installer is unsigned and requires WebView2. Open the Microsoft Store version of Codex and sign in first. In the download folder, run the command below in PowerShell. Compare the result with the Windows checksum before opening the installer.
+
+```powershell
+Get-FileHash .\Codex-Pacer-0.1.0-windows-x64-setup.exe -Algorithm SHA256
+```
+
+### macOS · Apple Silicon
+
 Version 0.1.0 is an early preview for Apple Silicon macOS, built and locally validated on macOS 26.6.2. Intel and other operating system versions are not promised. Download the [DMG](https://github.com/Care-29/codex-pacer/releases/download/v0.1.0/Codex-Pacer-0.1.0-macos-arm64.dmg) and [SHA256SUMS](https://github.com/Care-29/codex-pacer/releases/download/v0.1.0/SHA256SUMS) into the same directory and run:
 
 ```sh

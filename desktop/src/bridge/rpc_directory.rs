@@ -23,7 +23,16 @@ pub(super) fn target_matches(row: &Value, known: &Thread) -> bool {
             .is_none_or(|v| v.is_null() || v.as_str() == Some(expected))
     };
     row["id"] == known.id
-        && row["cwd"] == known.cwd
+        && row["cwd"].as_str().is_some_and(|cwd| {
+            #[cfg(windows)]
+            {
+                crate::windows::same_directory(&known.cwd, cwd)
+            }
+            #[cfg(not(windows))]
+            {
+                cwd == known.cwd
+            }
+        })
         && matches_if_present("originator", "Codex Desktop")
         && matches_if_present("source", "vscode")
         && row.get("ephemeral").is_none_or(|v| v == false)

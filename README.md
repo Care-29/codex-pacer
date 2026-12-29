@@ -7,12 +7,17 @@
 <p align="center">
   <a href="https://github.com/Care-29/codex-pacer/releases/download/v0.1.0/Codex-Pacer-0.1.0-macos-arm64.dmg"><strong>⬇ Download DMG · Apple Silicon</strong></a>
   &nbsp;·&nbsp; <a href="https://github.com/Care-29/codex-pacer/releases/tag/v0.1.0">Release page</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Care-29/codex-pacer/releases/download/v0.1.0/SHA256SUMS">SHA-256</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Care-29/codex-pacer/releases/download/v0.1.0/SHA256SUMS">SHA-256</a><br>
+  <a href="https://github.com/Care-29/codex-pacer/releases/download/v0.1.0-windows.1/Codex-Pacer-0.1.0-windows-x64-setup.exe"><strong>⬇ Download EXE · Windows x64</strong></a>
+  &nbsp;·&nbsp; <a href="https://github.com/Care-29/codex-pacer/releases/tag/v0.1.0-windows.1">Release page</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Care-29/codex-pacer/releases/download/v0.1.0-windows.1/SHA256SUMS">SHA-256</a>
 </p>
-<p align="center"><code>v0.1.0</code> · Early preview · Apple Silicon macOS · <a href="LICENSE">MIT</a></p>
+<p align="center"><code>v0.1.0</code> · Early preview · Apple Silicon macOS · Windows x64 · <a href="LICENSE">MIT</a></p>
 <p align="center"><a href="https://care-29.github.io/codex-pacer/en/"><strong>Website / User guide</strong></a> · <a href="README.zh-CN.md">简体中文</a> · <a href="docs/USER_GUIDE.en.md">User guide</a> · <a href="docs/RELEASE.md">Versions &amp; installation</a> · <a href="docs/HOW_IT_WORKS.en.md">How it works</a></p>
 
-> This early preview is ad-hoc signed and not notarized by Apple. Gatekeeper may block launch; verify the downloaded SHA-256 and read the [installation precautions](docs/USER_GUIDE.en.md#install-and-connect) before use. Verified on Apple Silicon / macOS 26.6.2.
+> **Windows x64** · The installer is unsigned and requires WebView2. Open the Microsoft Store version of Codex and sign in first.
+>
+> **macOS** · This early preview is ad-hoc signed and not notarized by Apple. Gatekeeper may block launch; verify the downloaded SHA-256 and read the [installation precautions](docs/USER_GUIDE.en.md#install-and-connect) before use. Verified on Apple Silicon / macOS 26.6.2.
 
 ## Interface preview
 
@@ -36,9 +41,23 @@
 
 ## Get started: plan the next task for after usage recovers
 
+### Windows x64
+
+[Windows x64 EXE](https://github.com/Care-29/codex-pacer/releases/download/v0.1.0-windows.1/Codex-Pacer-0.1.0-windows-x64-setup.exe) · [SHA-256](https://github.com/Care-29/codex-pacer/releases/download/v0.1.0-windows.1/SHA256SUMS) · [Release notes](https://github.com/Care-29/codex-pacer/releases/tag/v0.1.0-windows.1)
+
+In the download folder, run the command below in PowerShell. Compare the result with the Windows checksum before opening the installer.
+
+```powershell
+Get-FileHash .\Codex-Pacer-0.1.0-windows-x64-setup.exe -Algorithm SHA256
+```
+
+[Windows usage and build guide (Chinese)](docs/WINDOWS_BRIDGE.md)
+
+### macOS · Apple Silicon
+
 **0.1.0 early preview · MIT License.** Apple Silicon DMG available. Intel and universal builds remain unverified.
 
-Verified environment: Apple Silicon Mac, macOS 26.6.2; Codex desktop running and signed in from the standard Applications location. Pacer must verify current identity and both usage windows. Other macOS versions, Intel, Windows, Linux and compatibility with all Codex versions remain unverified.
+Verified environment: Apple Silicon Mac, macOS 26.6.2; Codex desktop running and signed in from the standard Applications location. Pacer must verify current identity and both usage windows. Other macOS versions, Intel, Linux and compatibility with all Codex versions remain unverified.
 
 1. Download the DMG and SHA256SUMS above into the same directory, verify using `shasum -a 256 -c SHA256SUMS`, then open the DMG, drag Codex Pacer to Applications and launch. If macOS cannot verify the developer, read the [installation precautions](docs/USER_GUIDE.en.md#install-and-connect).
 2. Suppose your five-hour allowance is exhausted and Pacer shows an estimated reset at 9:00 PM (example). Verify the current account and usage.
@@ -51,7 +70,7 @@ This schedules a time after the estimated reset; it is not a true reset-event tr
 
 ## How it works
 
-The diagram describes the current `main` source. The published v0.1.0 DMG still uses the previous local-index-first conversation directory; the RPC-first change has not been released.
+The diagram describes the current `main` source. The published v0.1.0 DMG still uses the previous local-index-first conversation directory; the RPC-first change is available in the Windows preview.
 
 <p align="center"><img src="docs/public-media/how-it-works.en.svg" width="780" alt="Codex Pacer connects to the bundled App Server using stdio, verifies scoped conversation metadata, then schedules and submits to the native Codex queue"></p>
 

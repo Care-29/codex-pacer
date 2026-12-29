@@ -4,6 +4,18 @@
 
 ## 安装和连接
 
+### Windows x64
+
+[Windows x64 EXE](https://github.com/Care-29/codex-pacer/releases/download/v0.1.0-windows.1/Codex-Pacer-0.1.0-windows-x64-setup.exe) · [SHA-256](https://github.com/Care-29/codex-pacer/releases/download/v0.1.0-windows.1/SHA256SUMS) · [发布说明](https://github.com/Care-29/codex-pacer/releases/tag/v0.1.0-windows.1)
+
+安装包未签名，需要 WebView2。请先打开 Microsoft Store 版 Codex 并登录。 在下载目录打开 PowerShell，运行以下命令。将结果与 Windows 校验文件中的值对照，一致后双击安装包。
+
+```powershell
+Get-FileHash .\Codex-Pacer-0.1.0-windows-x64-setup.exe -Algorithm SHA256
+```
+
+### macOS · Apple Silicon
+
 0.1.0 是 Apple Silicon macOS 早期预览；已在 macOS 26.6.2 构建并进行本地隔离验收，不承诺 Intel 或其他系统版本。下载 [DMG](https://github.com/Care-29/codex-pacer/releases/download/v0.1.0/Codex-Pacer-0.1.0-macos-arm64.dmg) 与 [SHA256SUMS](https://github.com/Care-29/codex-pacer/releases/download/v0.1.0/SHA256SUMS) 至同一目录，执行：
 
 ```sh
