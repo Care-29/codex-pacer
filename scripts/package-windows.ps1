@@ -77,9 +77,11 @@ try {
     $installerHash = (Get-FileHash -Algorithm SHA256 $installerPath).Hash.ToLowerInvariant()
     $binaryHash = (Get-FileHash -Algorithm SHA256 $binary).Hash.ToLowerInvariant()
     $checksumPath = Join-Path $outDir 'SHA256SUMS'
-    @(
-        "$installerHash  $installerName"
-    ) | Set-Content -Encoding ascii -Path $checksumPath
+    [System.IO.File]::WriteAllText(
+        $checksumPath,
+        "$installerHash  $installerName`n",
+        [System.Text.UTF8Encoding]::new($false)
+    )
 
     Write-Host "Installer: $installerPath"
     Write-Host "Installer SHA-256: $installerHash"
