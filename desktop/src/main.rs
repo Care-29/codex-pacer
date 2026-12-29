@@ -314,6 +314,15 @@ fn main() {
     let panel_check_mode = !demo && !usage_check && std::env::args().any(|s| s == "--panel-smoke");
     let mut ctx = tauri::generate_context!();
     for w in &mut ctx.config_mut().app.windows {
+        #[cfg(windows)]
+        if !(smoke || bg_smoke || usage_check || panel_check_mode) {
+            // Tao reapplies its cached window styles on show and focus. Keep
+            // the WebView client aligned with the native dropdown rectangle.
+            w.decorations = false;
+            w.resizable = false;
+            w.shadow = false;
+            w.skip_taskbar = true;
+        }
         w.visible = false;
         w.focus = false;
         // Only the invisible UI harness needs JS to run continuously. Normal hidden
