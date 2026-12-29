@@ -1,9 +1,13 @@
 # Codex Pacer
-> Codex Pacer is an open-source macOS floating companion for Codex desktop: five-hour and weekly usage monitoring, scheduled messages, quota protection and account-scoped history.
+> Codex Pacer is an open-source macOS and Windows floating companion for Codex desktop: five-hour and weekly usage monitoring, scheduled messages, quota protection and account-scoped history.
 
-v0.1.0 is an early preview for Apple Silicon macOS, locally verified on macOS 26.6.2; other systems and comprehensive real-account delivery are not verified. It is ad-hoc signed and not Apple notarized. Pacer schedules by chosen time or delay, not by the actual quota reset event. Native queue receipt does not prove model execution or completion. All preview media uses synthetic data; no live sends are shown.
+v0.1.0 is an early preview for Apple Silicon macOS, locally verified on macOS 26.6.2; other macOS versions and comprehensive real-account delivery are not verified. It is ad-hoc signed and not Apple notarized. Pacer schedules by chosen time or delay, not by the actual quota reset event. Native queue receipt does not prove model execution or completion. All preview media uses synthetic data; no live sends are shown.
 
 Current main source prefers scoped App Server thread/list metadata for locally verified conversation IDs, retaining read-only SQLite for identity/ownership and project/sidebar compatibility. Experimental project/list has no authoritative desktop project mapping yet. The published v0.1.0 DMG uses the previous local-index-first directory. Native thread/queue/add remains experimental.
+
+Windows x64 Preview 1 requires WebView2. The per-user installer is unsigned.
+
+- [Windows x64 EXE](https://github.com/Care-29/codex-pacer/releases/download/v0.1.0-windows.1/Codex-Pacer-0.1.0-windows-x64-setup.exe) · [SHA-256](https://github.com/Care-29/codex-pacer/releases/download/v0.1.0-windows.1/SHA256SUMS) · [Release notes](https://github.com/Care-29/codex-pacer/releases/tag/v0.1.0-windows.1)
 
 ## Website
 - [中文网站与使用指南](https://care-29.github.io/codex-pacer/)
