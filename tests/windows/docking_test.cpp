@@ -288,12 +288,18 @@ static void test_idle_ring_and_morph_helpers() {
     assert(mixRect(bar, ringDown, 0.0).same(bar));
     assert(mixRect(bar, ringDown, 1.0).same(ringDown));
 
-    assert(clampCustomWidth(0) == 430);
+    assert(clampCustomWidth(0) == 416);
     assert(clampCustomWidth(200) == 360);
     assert(clampCustomWidth(1400) == 960);
     assert(clampCustomHeight(0) == 560);
     assert(clampCustomHeight(100) == 340);
     assert(clampCustomHeight(2000) == 1200);
+
+    // Standard bar (416px) and default dropdown (416px) share exact geometry: no width jump.
+    const Rect stdBar{500, 60, 916, 102};
+    const ExpandedLayout stdEx = computeExpandedLayout(stdBar, clampCustomWidth(0), 560, 340, 4, screen, screen, 1);
+    assert(stdEx.bar.same(stdBar));
+    assert(stdEx.panel.left == stdBar.left && stdEx.panel.right == stdBar.right);
 }
 
 int main() {

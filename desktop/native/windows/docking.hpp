@@ -402,7 +402,7 @@ inline Rect miniFrameForBar(Rect bar, Rect screenWork, int diameter, bool alignB
 }
 
 inline int clampCustomWidth(int logicalW) {
-    if (logicalW <= 0) return 430;
+    if (logicalW <= 0) return 416;
     return std::max(360, std::min(960, logicalW));
 }
 
