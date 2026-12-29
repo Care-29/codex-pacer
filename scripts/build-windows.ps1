@@ -16,6 +16,7 @@ try {
     $env:CARGO_TARGET_DIR = Join-Path $root 'desktop\target'
     Invoke-PacerBuildStep npm.cmd @('ci','--no-audit','--no-fund')
     Invoke-PacerBuildStep npm.cmd @('run','build')
+    & (Join-Path $PSScriptRoot 'test-windows-docking.ps1')
     foreach ($manifest in @('src-tauri/Cargo.toml', 'desktop/Cargo.toml')) {
         Invoke-PacerBuildStep cargo @('test','--locked','--manifest-path',$manifest)
     }

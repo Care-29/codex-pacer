@@ -41,6 +41,14 @@ extern "C" {
     fn PacerCollapse();
     #[cfg(windows)]
     fn PacerCanHide() -> i32;
+    #[cfg(windows)]
+    fn PacerSetHostPid(pid: i32);
+    #[cfg(windows)]
+    fn PacerPreparePresent();
+    #[cfg(windows)]
+    fn PacerAfterCollapse();
+    #[cfg(windows)]
+    fn PacerSyncOrder();
     fn PacerCheckClickAdd() -> i32;
     fn PacerGaugeTest() -> i32;
     fn PacerSetEditing(editing: i32);
@@ -59,9 +67,11 @@ pub fn present(app: &tauri::AppHandle) {
     // Go through Tao so its visibility flags stay in sync with the HWND.
     #[cfg(windows)]
     if let Some(window) = app.get_webview_window("main") {
+        unsafe { PacerPreparePresent() };
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
+        unsafe { PacerSyncOrder() };
     }
     #[cfg(target_os = "macos")]
     let _ = app.run_on_main_thread(|| unsafe { PacerPresentMain() });
@@ -74,6 +84,7 @@ pub fn collapse(app: &tauri::AppHandle) {
         } else {
             let _ = window.minimize();
         }
+        unsafe { PacerAfterCollapse() };
     }
     #[cfg(target_os = "macos")]
     let _ = app.run_on_main_thread(|| unsafe { PacerCollapse() });
@@ -82,6 +93,10 @@ extern "C" fn open(action: i32) {
     if let Some(a) = APP.get() {
         if action == 9 {
             let _ = a.emit("pacer-capsule-changed", ());
+            return;
+        }
+        if action == 7 {
+            collapse(a);
             return;
         }
         if action == 6 {
@@ -131,6 +146,14 @@ pub fn start(app: tauri::AppHandle, demo: bool, persist: bool, test: bool) {
             present(window.app_handle());
         }
     }
+}
+pub fn set_host_pid(pid: i32) {
+    #[cfg(windows)]
+    unsafe {
+        PacerSetHostPid(pid.max(0));
+    }
+    #[cfg(not(windows))]
+    let _ = pid;
 }
 pub fn clear() {
     PENDING.store(0, Ordering::Release);

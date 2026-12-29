@@ -2,9 +2,11 @@
 
 ## 使用
 
-在装有 WebView2 的 Windows 桌面上，以和 Codex 相同的普通用户运行 EXE。使用 Microsoft Store 版 Codex 并先自行登录。普通模式连接已运行的桌面端，不会启动 Codex。首次启动会显示主面板，关闭窗口后调度继续运行。单击系统托盘图标或浮窗可重新打开，右键可退出。浮窗沿显示器工作区右侧停靠，支持拖动、置顶、隐藏和额度显示。与 macOS 的贴窗位置及动画有差异。
+在装有 WebView2 的 Windows 桌面上，以和 Codex 相同的普通用户运行 EXE。使用 Microsoft Store 版 Codex 并先自行登录。普通模式连接已运行的桌面端，不会启动 Codex。首次启动会显示主面板，关闭窗口后调度继续运行。单击系统托盘图标或浮窗可重新打开，右键可切换吸附/隐藏或退出。
 
-**测试版尚未签名。** 真实入队、执行回执、重启恢复后的真实投递和中断尚未经过 Windows 隔离账号验收。普通模式保存并确认定时任务会启用真实调度。体验流程请用 `--demo`。关闭面板不会取消任务。
+浮窗默认按已核验的 Codex GUI 进程 PID（不按窗口标题猜测）通过 `EnumWindows`、`DWMWA_EXTENDED_FRAME_BOUNDS` 和 `DWMWA_CLOAKED` 吸附到 Codex 主工作区顶部居中，并通过进程级 `SetWinEventHook`（`WINEVENT_OUTOFCONTEXT`）和 250ms 兜底轮询跟随移动、缩放、最小化与虚拟桌面切换。当 Codex 或 Pacer 处于前台（或开启「始终置顶」）时，浮窗与下拉面板保持在 `HWND_TOPMOST` 层，避免点击 Codex 覆盖浮窗；切到其他应用且关闭「始终置顶」时，通过 `GW_HWNDPREV`（无窗口数量上限）降回 Codex 正上方、前台应用下方。Codex 隐藏、最小化或处于其他虚拟桌面且关闭「始终置顶」时随宿主隐藏。拖动仅调整位置（靠近 Codex 上下内边缘有磁吸与边框高亮），不会自动改变「解除吸附」开关；通过开关或右键菜单切换吸附/解除吸附时会保留当前屏幕位置。锚点与固定位置以 DWORD 存入 `Software\Codex Pacer`（演示模式为 `\Demo`）注册表项，偏移量采用 96-DPI 逻辑像素。点击浮窗（或展开按钮）会在浮窗正下方（贴底时在正上方）展开无边框圆角下拉面板（430×560 逻辑像素、与浮窗同宽并随拖动跟随，切回 Codex 时在非编辑态自动收起）；展开/收起仍复用独立的 Tauri WebView2 窗口，与 macOS 的单窗折叠/双环动画仍有差异。
+
+**测试版尚未签名。** 真实入队、执行回执、重启恢复后的真实投递、中断，以及 Windows 图形桌面内的真实贴窗跟随、拖拽磁吸、Z-order 层级、多显示器/跨 DPI 和虚拟桌面切换尚未完成交互式验收。普通模式保存并确认定时任务会启用真实调度。体验流程请用 `--demo`。关闭面板不会取消任务。
 
 本地任务数据库继承当前用户 LocalAppData 目录权限，使用独占工作锁，拒绝重解析点和多硬链接数据库。偏好保存在当前用户的 `Software\Codex Pacer` 注册表项。演示通知使用面板提醒。未设置开机自启动。
 
@@ -16,7 +18,7 @@
 .\scripts\build-windows.ps1 -Smoke
 ```
 
-脚本按锁文件构建前端，运行两个 Rust 测试套件，生成 `desktop\target\release\codex-pacer-desktop.exe` 并输出 SHA-256。带 `-Smoke` 时需在已登录的图形桌面执行。直接在 SSH 非交互会话创建 WebView2 可能返回 0x80070578。通过 SSH 编译时可省略此参数，再到用户桌面运行图形测试。
+脚本按锁文件构建前端，运行 C++ 贴窗几何单元测试（`scripts\test-windows-docking.ps1`，测试 `desktop\native\windows\docking.hpp` 与 `tests\windows\docking_test.cpp`）和两个 Rust 测试套件，生成 `desktop\target\release\codex-pacer-desktop.exe` 并输出 SHA-256。带 `-Smoke` 时需在已登录的图形桌面执行。直接在 SSH 非交互会话创建 WebView2 可能返回 0x80070578。通过 SSH 编译时可省略此参数，再到用户桌面运行图形测试。
 
 | 参数 | 验证范围 |
 | --- | --- |
@@ -29,7 +31,7 @@
 
 ## 独立 Python 只读探针
 
-Windows 10.0.26300、Store 包 OpenAI.Codex 26.1218.6710.0、内置 App Server 0.180.0 真机只读验证通过。独立 stdio 服务前后两次读取的用户和工作区均与桌面索引相符，300 和 10080 分钟额度窗口字段完整。一个已核验归属的样本通过 thread/list 的 ID 和目录检查，thread/queue/list 返回列表。没有验证额度与 GUI 显示值是否一致、队列内容同步、实际入队、执行、忙闲判断或中断。
+Windows 10.0.26300、Store 包 OpenAI.Codex 26.1218.6710.0（后续已通过 `discover.ps1` 只读复核 26.1218.14179.0）、内置 App Server 0.180.0 真机只读验证通过。独立 stdio 服务前后两次读取的用户和工作区均与桌面索引相符，300 和 10080 分钟额度窗口字段完整。一个已核验归属的样本通过 thread/list 的 ID 和目录检查，thread/queue/list 返回列表。没有验证额度与 GUI 显示值是否一致、队列内容同步、实际入队、执行、忙闲判断或中断。
 
 实测 GUI 为 app\ChatGPT.exe，通过同路径的 utility 子进程托管 app\resources\codex.exe app-server。仅匹配 Codex.exe 或只检查直接子进程会漏检。探针也兼容同包 app\Codex.exe 和直接子进程，这两种布局尚未实测。索引目录比 RPC 多出 `\\?\` 前缀，仅在本地盘符路径去前缀后逐字相等且系统确认同一目录时接受差异。该脚本可单独运行，不需要安装 Pacer。
 

@@ -29,6 +29,8 @@ extern "C" fn changed(possible_desktop: i32) {
             }
         }
         crate::capsule::clear();
+        #[cfg(windows)]
+        crate::capsule::set_host_pid(possible_desktop.max(0));
         crate::power::signal().poke();
         // No runtime or user data in the event; UI requests a fresh snapshot.
         let _ = app.emit("pacer-presence-changed", ());
