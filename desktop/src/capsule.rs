@@ -67,11 +67,15 @@ pub fn present(app: &tauri::AppHandle) {
     // Go through Tao so its visibility flags stay in sync with the HWND.
     #[cfg(windows)]
     if let Some(window) = app.get_webview_window("main") {
-        unsafe { PacerPreparePresent() };
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
-        unsafe { PacerSyncOrder() };
+        // Guard notices can originate on the background worker. The Win32
+        // dropdown state and both window handles belong to the UI thread.
+        let _ = app.run_on_main_thread(move || {
+            unsafe { PacerPreparePresent() };
+            let _ = window.show();
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+            unsafe { PacerSyncOrder() };
+        });
     }
     #[cfg(target_os = "macos")]
     let _ = app.run_on_main_thread(|| unsafe { PacerPresentMain() });
@@ -147,13 +151,9 @@ pub fn start(app: tauri::AppHandle, demo: bool, persist: bool, test: bool) {
         }
     }
 }
+#[cfg(windows)]
 pub fn set_host_pid(pid: i32) {
-    #[cfg(windows)]
-    unsafe {
-        PacerSetHostPid(pid.max(0));
-    }
-    #[cfg(not(windows))]
-    let _ = pid;
+    unsafe { PacerSetHostPid(pid.max(0)) };
 }
 pub fn clear() {
     PENDING.store(0, Ordering::Release);

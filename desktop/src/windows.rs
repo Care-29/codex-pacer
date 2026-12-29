@@ -89,15 +89,29 @@ fn current(force: bool) -> Option<Host> {
     if !force {
         if let Some((when, entry)) = cache.as_ref() {
             if when.elapsed() < Duration::from_secs(if entry.is_some() { 30 } else { 5 }) {
-                return entry
-                    .clone()
-                    .filter(|h| alive(h.pid as u32) && alive(h.server_pid));
+                return checked_cache(&mut cache, alive);
             }
         }
     }
     let host = discover();
     *cache = Some((Instant::now(), host.clone()));
     host
+}
+
+// A dead GUI or bundled server must invalidate positive evidence immediately.
+// Report the loss first. On the next check rediscover the complete process
+// chain instead of staying offline for the rest of the 30-second cache TTL.
+fn checked_cache(
+    cache: &mut Option<(Instant, Option<Host>)>,
+    running: impl Fn(u32) -> bool,
+) -> Option<Host> {
+    let host = cache.as_ref()?.1.as_ref()?;
+    if running(host.pid as u32) && running(host.server_pid) {
+        Some(host.clone())
+    } else {
+        *cache = None;
+        None
+    }
 }
 
 pub fn pid() -> i32 {
@@ -148,6 +162,24 @@ pub fn check_file(file: &std::fs::File) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dead_gui_or_server_forces_rediscovery_on_next_check() {
+        let host = Host {
+            pid: 10,
+            server_pid: 20,
+            cli: "fixture".into(),
+        };
+        for dead in [10, 20] {
+            let mut cache = Some((Instant::now(), Some(host.clone())));
+            assert!(checked_cache(&mut cache, |_| true).is_some());
+            assert!(checked_cache(&mut cache, |id| id != dead).is_none());
+            assert!(cache.is_none());
+        }
+        let mut negative = Some((Instant::now(), None));
+        assert!(checked_cache(&mut negative, |_| panic!("no process")).is_none());
+        assert!(negative.is_some());
+    }
+
     #[test]
     fn only_existing_verbatim_drive_alias_matches() {
         let dir = std::env::temp_dir().canonicalize().unwrap();

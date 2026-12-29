@@ -250,7 +250,26 @@ static void test_expanded_dropdown_layout() {
     assert(clamped.panel.height() == 300 - 42 - 4);
 }
 
+static void test_dropdown_focus() {
+    for (bool pinned : {false, true}) {
+        DropdownFocus focus{};
+        // Pacer -> unrelated application -> Codex, including a missed event.
+        assert(!focus.update(false, true, false, pinned, true, false));
+        assert(focus.update(true, true, false, pinned, true, false));
+        assert(!focus.update(true, false, false, pinned, true, false));
+        assert(!focus.update(false, false, false, pinned, true, false));
+        assert(focus.update(true, false, false, pinned, true, false));
+        // An editor, a folded bar and another application's activation are safe.
+        assert(!focus.update(true, true, false, pinned, true, true));
+        assert(!focus.update(true, true, false, pinned, false, false));
+        assert(!focus.update(false, true, false, pinned, true, false));
+        assert(focus.update(false, false, true, pinned, true, false) == !pinned);
+        assert(!focus.update(false, false, true, pinned, true, true));
+    }
+}
+
 int main() {
+    test_dropdown_focus();
     test_docked_and_anchor_roundtrip();
     test_nearest_and_inner_snap();
     test_multi_monitor_usable_host_and_constrain();

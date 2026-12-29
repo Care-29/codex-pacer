@@ -68,6 +68,19 @@ struct OrderDecision {
     uintptr_t insertAfter = 0;
 };
 
+// Events can be delayed or missed during a drag. Polling observes the same
+// transitions, without repeatedly collapsing an editor while Codex is active.
+struct DropdownFocus {
+    bool hostActive = false;
+
+    bool update(bool active, bool foregroundEvent, bool lostWindow, bool pinned,
+                bool expanded, bool editing) {
+        const bool returned = active && (foregroundEvent || !hostActive);
+        hostActive = active;
+        return expanded && !editing && (returned || (lostWindow && !pinned));
+    }
+};
+
 struct ExpandedLayout {
     Rect bar{};
     Rect panel{};

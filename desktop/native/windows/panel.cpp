@@ -68,7 +68,7 @@ static int detachedX = 0;
 static int detachedY = 0;
 static bool expanded = false;
 static bool expandedUp = false;
-static DWORD lastFgPid = 0;
+static pacer_dock::DropdownFocus dropdownFocus;
 static int lastRgnW = 0;
 static int lastRgnH = 0;
 static int lastRgnR = 0;
@@ -232,11 +232,15 @@ static void readHostFrame() {
     targetFrame = picked.frame;
 }
 
-static bool isDockForeground() {
+static DWORD foregroundPid() {
     HWND fg = GetForegroundWindow();
-    if (!fg) return false;
+    if (!fg) return 0;
     DWORD fgPid = 0;
     GetWindowThreadProcessId(fg, &fgPid);
+    return fgPid;
+}
+static bool isDockForeground() {
+    const DWORD fgPid = foregroundPid();
     return fgPid == GetCurrentProcessId() || (hostPid > 0 && fgPid == static_cast<DWORD>(hostPid));
 }
 static bool shouldBeTopmost() {
@@ -312,9 +316,7 @@ static void syncOrder(bool wantVisible) {
         if (panelVisible && !panelTopmost) {
             SetWindowPos(panel, HWND_TOPMOST, 0, 0, 0, 0, zFlags);
         }
-        if (!barTopmost) {
-            SetWindowPos(bar, HWND_TOPMOST, 0, 0, 0, 0, zFlags);
-        } else if (panelVisible) {
+        if (!barTopmost || (panelVisible && GetWindow(panel, GW_HWNDPREV) != bar)) {
             // Keep bar directly above panel in the topmost band without hiding either.
             SetWindowPos(bar, HWND_TOPMOST, 0, 0, 0, 0, zFlags);
         }
@@ -463,12 +465,21 @@ static void layout() {
     if (rebased) saveDockState();
 }
 
+static void checkDropdownFocus(bool foregroundEvent, bool lostWindow) {
+    const bool active = hostPid > 0 && foregroundPid() == static_cast<DWORD>(hostPid);
+    if (dropdownFocus.update(active, foregroundEvent, lostWindow, (prefs & 8) != 0,
+                             expanded, editing) && navigate) {
+        navigate(6); // Retain the Rust-side guard check before hiding the panel.
+    }
+}
+
 static void refreshHostState() {
     if (inHostRefresh || dragging || testing || fixtureMode) return;
     inHostRefresh = true;
     const HWND prevHwnd = hostHwnd;
     const Rect prevFrame = targetFrame;
     readHostFrame();
+    checkDropdownFocus(false, prevHwnd && !hostHwnd);
     const bool changed = (hostHwnd != prevHwnd) || !targetFrame.same(prevFrame);
     if (changed) {
         layout();
@@ -489,15 +500,9 @@ static void CALLBACK winEventProc(
 ) {
     if (!bar || testing || fixtureMode || dragging) return;
     if (event == EVENT_SYSTEM_FOREGROUND) {
-        HWND fg = GetForegroundWindow();
-        DWORD fgPid = 0;
-        if (fg) GetWindowThreadProcessId(fg, &fgPid);
-        const DWORD prevPid = lastFgPid;
-        lastFgPid = fgPid;
-        if (expanded && !editing && hostPid > 0 && prevPid == GetCurrentProcessId() &&
-            fgPid == static_cast<DWORD>(hostPid) && navigate) {
-            navigate(6);
-        }
+        // The user may have visited another app between Pacer and Codex.
+        // Ignore stale callbacks referring to a no-longer-foreground HWND.
+        checkDropdownFocus(hwnd != nullptr && hwnd == GetForegroundWindow(), false);
         if (!(prefs & 16) || expanded) {
             syncOrder(true);
         }
@@ -525,6 +530,7 @@ static void applyHostPid(int pid) {
     const int normalized = pid > 0 ? pid : 0;
     if (normalized == hostPid && (normalized == 0 || hooksInstalled)) return;
     unhookHostEvents();
+    const bool hadHost = hostHwnd != nullptr;
     hostPid = normalized;
     hostHwnd = nullptr;
     targetFrame = Rect{};
@@ -542,7 +548,11 @@ static void applyHostPid(int pid) {
         SetTimer(bar, timerHostPoll, 250, nullptr);
         readHostFrame();
     }
-    if (bar && !testing) layout();
+    dropdownFocus.hostActive = hostPid > 0 && foregroundPid() == static_cast<DWORD>(hostPid);
+    if (bar && !testing) {
+        checkDropdownFocus(false, hadHost && !hostHwnd);
+        layout();
+    }
 }
 
 static void summary(wchar_t* text, size_t n) {
@@ -926,7 +936,7 @@ extern "C" void PacerPreparePresent() {
     if (hostPid > 0 && !fixtureMode) readHostFrame();
     expanded = true;
     mini = false;
-    lastFgPid = GetCurrentProcessId();
+    dropdownFocus.hostActive = hostPid > 0 && foregroundPid() == static_cast<DWORD>(hostPid);
     layout();
 }
 extern "C" void PacerAfterCollapse() {
