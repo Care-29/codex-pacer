@@ -963,7 +963,7 @@ static void applyExpandFrame(double progress) {
     if (bar && !expandBarFrom.empty() && !expandBarTo.empty()) {
         const Rect curBar = expandBarFrom.same(expandBarTo)
             ? expandBarTo
-            : pacer_dock::mixRect(expandBarFrom, expandBarTo, p);
+            : pacer_dock::mixRect(expandBarFrom, expandBarTo, eased);
         fadeBaseFrame = curBar;
         if (barLayered) {
             renderBar(&curBar);
