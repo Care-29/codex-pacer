@@ -95,6 +95,8 @@ static COLORREF statusColor(double minVal, bool guard, bool attention, const The
 }
 
 static HWND panel, bar;
+static bool barLayered = false;
+static void renderBar(const Rect* explicitFrame = nullptr);
 static NOTIFYICONDATAW tray{};
 static UINT restart;
 static void (*navigate)(int);
@@ -494,16 +496,21 @@ static LRESULT CALLBACK panelSubclassProc(
                 customWidth = pacer_dock::clampCustomWidth(pacer_dock::toLogical(pr.width(), dpi));
                 customHeight = pacer_dock::clampCustomHeight(pacer_dock::toLogical(pr.height(), dpi));
                 inLayout = true;
-                SetWindowPos(bar, nullptr, pr.left, barTop, pr.width(), barH,
-                    SWP_NOZORDER | SWP_NOACTIVATE);
-                const int rad = px(barCornerRadiusLogical() * 2, dpi);
-                lastRgnW = 0; // force refresh
-                lastRgnEllipse = false;
-                SetWindowRgn(bar, CreateRoundRectRgn(0, 0, pr.width() + 1, barH + 1, rad, rad), TRUE);
-                lastRgnW = pr.width();
-                lastRgnH = barH;
-                lastRgnR = rad;
-                InvalidateRect(bar, nullptr, FALSE);
+                if (barLayered) {
+                    const Rect nextBar{pr.left, barTop, pr.left + pr.width(), barTop + barH};
+                    renderBar(&nextBar);
+                } else {
+                    SetWindowPos(bar, nullptr, pr.left, barTop, pr.width(), barH,
+                        SWP_NOZORDER | SWP_NOACTIVATE);
+                    const int rad = px(barCornerRadiusLogical() * 2, dpi);
+                    lastRgnW = 0; // force refresh
+                    lastRgnEllipse = false;
+                    SetWindowRgn(bar, CreateRoundRectRgn(0, 0, pr.width() + 1, barH + 1, rad, rad), TRUE);
+                    lastRgnW = pr.width();
+                    lastRgnH = barH;
+                    lastRgnR = rad;
+                    InvalidateRect(bar, nullptr, FALSE);
+                }
                 inLayout = false;
             }
         }
@@ -634,7 +641,22 @@ static void syncOrder(bool wantVisible) {
     }
 }
 
+static void invalidateBar() {
+    if (!bar) return;
+    if (barLayered) renderBar(nullptr);
+    else InvalidateRect(bar, nullptr, FALSE);
+}
+
 static void updateBarRegion(int w, int h, int radius, bool ellipse) {
+    if (barLayered) {
+        // Per-pixel alpha layered windows need no jagged GDI HRGN mask.
+        if (lastRgnW != 0 || lastRgnH != 0 || lastRgnEllipse) {
+            SetWindowRgn(bar, nullptr, TRUE);
+            lastRgnW = lastRgnH = lastRgnR = 0;
+            lastRgnEllipse = false;
+        }
+        return;
+    }
     if (w == lastRgnW && h == lastRgnH && radius == lastRgnR && ellipse == lastRgnEllipse) return;
     lastRgnW = w;
     lastRgnH = h;
@@ -730,12 +752,16 @@ static void applyMorphFrame(ULONGLONG now) {
     const int minDim = std::min(frame.width(), frame.height());
     const int rPx = static_cast<int>(std::llround(baseRad * (1.0 - idleBlend) + (minDim / 2.0) * idleBlend));
     inLayout = true;
-    SetWindowPos(bar, nullptr, frame.left, frame.top, frame.width(), frame.height(),
-        SWP_NOZORDER | SWP_NOACTIVATE);
-    updateBarRegion(frame.width(), frame.height(), rPx * 2, fraction >= 1.0 && idleMinimized);
+    if (barLayered) {
+        renderBar(&frame);
+    } else {
+        SetWindowPos(bar, nullptr, frame.left, frame.top, frame.width(), frame.height(),
+            SWP_NOZORDER | SWP_NOACTIVATE);
+        updateBarRegion(frame.width(), frame.height(), rPx * 2, fraction >= 1.0 && idleMinimized);
+        InvalidateRect(bar, nullptr, FALSE);
+        UpdateWindow(bar);
+    }
     inLayout = false;
-    InvalidateRect(bar, nullptr, FALSE);
-    UpdateWindow(bar);
     if (fraction >= 1.0) {
         stopIdleMorph();
         idleBlend = idleToBlend;
@@ -744,7 +770,10 @@ static void applyMorphFrame(ULONGLONG now) {
 
 static void setIdleMinimized(bool wantMini, bool animate) {
     if (!bar) return;
+    const double targetBlend = wantMini ? 1.0 : 0.0;
     if (idleMinimized == wantMini && !idleMorphing) return;
+    // Do not restart an in-flight morph targeting the same state.
+    if (animate && idleMorphing && idleMinimized == wantMini && idleToBlend == targetBlend) return;
     if (wantMini && !idleEligible()) return;
     const unsigned dpi = activeBarDpi();
     Rect hostWork{}, screenWork{};
@@ -759,18 +788,21 @@ static void setIdleMinimized(bool wantMini, bool animate) {
     idleHoverGrace = wantMini ? Rect{} : ringFrame;
     idleMinimized = wantMini;
     const Rect target = wantMini ? ringFrame : rest;
-    const double targetBlend = wantMini ? 1.0 : 0.0;
 
     if (!animate || testing || !IsWindowVisible(bar)) {
         stopIdleMorph();
         idleBlend = targetBlend;
         inLayout = true;
-        SetWindowPos(bar, nullptr, target.left, target.top, target.width(), target.height(),
-            SWP_NOZORDER | SWP_NOACTIVATE);
-        updateBarRegion(target.width(), target.height(),
-            wantMini ? d : px(barCornerRadiusLogical() * 2, dpi), wantMini);
+        if (barLayered) {
+            renderBar(&target);
+        } else {
+            SetWindowPos(bar, nullptr, target.left, target.top, target.width(), target.height(),
+                SWP_NOZORDER | SWP_NOACTIVATE);
+            updateBarRegion(target.width(), target.height(),
+                wantMini ? d : px(barCornerRadiusLogical() * 2, dpi), wantMini);
+            InvalidateRect(bar, nullptr, FALSE);
+        }
         inLayout = false;
-        InvalidateRect(bar, nullptr, FALSE);
         return;
     }
 
@@ -856,11 +888,16 @@ static void layout() {
     const bool geometryChanged = !targetBar.same(current);
     const bool visibilityChanged = (IsWindowVisible(bar) != 0) != wantVisible;
     if (!idleMorphing && (geometryChanged || visibilityChanged || wantTopmost != isCurrentlyTopmost)) {
-        SetWindowPos(bar, zOrder, targetBar.left, targetBar.top, w, h, flags);
-        updateBarRegion(w, h,
-            idleMinimized ? h : px(barCornerRadiusLogical() * 2, dpi),
-            idleMinimized);
-        InvalidateRect(bar, nullptr, FALSE);
+        if (barLayered) {
+            SetWindowPos(bar, zOrder, targetBar.left, targetBar.top, w, h, flags);
+            renderBar(&targetBar);
+        } else {
+            SetWindowPos(bar, zOrder, targetBar.left, targetBar.top, w, h, flags);
+            updateBarRegion(w, h,
+                idleMinimized ? h : px(barCornerRadiusLogical() * 2, dpi),
+                idleMinimized);
+            InvalidateRect(bar, nullptr, FALSE);
+        }
     } else if (idleMorphing && visibilityChanged) {
         SetWindowPos(bar, zOrder, 0, 0, 0, 0, flags | SWP_NOMOVE | SWP_NOSIZE);
     }
@@ -1230,20 +1267,8 @@ static void resetCountdownLine(wchar_t* out, size_t n) {
     else swprintf_s(out, n, L"5h %s后重置  ·  周 %s后重置", fBuf, wBuf);
 }
 
-static void paint(HWND w) {
-    PAINTSTRUCT ps;
-    HDC screenDc = BeginPaint(w, &ps);
-    RECT r;
-    GetClientRect(w, &r);
-    const int cw = r.right - r.left;
-    const int ch = r.bottom - r.top;
-    if (cw <= 0 || ch <= 0) { EndPaint(w, &ps); return; }
-
-    HDC memDc = CreateCompatibleDC(screenDc);
-    HBITMAP memBmp = CreateCompatibleBitmap(screenDc, cw, ch);
-    auto oldBmp = SelectObject(memDc, memBmp);
-
-    const unsigned dpi = dpiFor(w);
+static void drawBarContents(HDC memDc, int cw, int ch, unsigned dpi) {
+    RECT r{0, 0, cw, ch};
     const ThemePalette pal = paletteFor(theme);
     const COLORREF bgColor = expanded ? pal.bgExpanded : pal.bg;
     const COLORREF borderColor = dragSnapEdge != 0 ? pal.accent : pal.border;
@@ -1253,20 +1278,29 @@ static void paint(HWND w) {
 
     if (gdipToken != 0) {
         Gdiplus::Graphics g(memDc);
-        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-        g.SetTextRenderingHint(Gdiplus::TextRenderingHintClearTypeGridFit);
-        g.Clear(gcol(bgColor));
+        g.SetCompositingMode(Gdiplus::CompositingModeSourceCopy);
+        g.Clear(barLayered ? Gdiplus::Color(0, 0, 0, 0) : gcol(bgColor));
+        g.SetCompositingMode(Gdiplus::CompositingModeSourceOver);
+        g.SetSmoothingMode(Gdiplus::SmoothingModeHighQuality);
+        g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
+        // Grayscale AA avoids ClearType RGB fringing on dark and transparent-alpha surfaces.
+        g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
 
         const float minDim = static_cast<float>(std::min(cw, ch));
         const float baseRad = static_cast<float>(px(barCornerRadiusLogical(), dpi));
         const float rad = morph
             ? static_cast<float>(std::min(baseRad, minDim * 0.5f) * (1.0 - blend) + (minDim * 0.5f) * blend)
             : (idleMinimized ? minDim * 0.5f : baseRad);
+        const float strokeW = idleMinimized && !morph ? std::max(1.0f, borderW) : borderW;
+        const float inset = std::max(1.0f, strokeW * 0.5f + 0.5f);
         Gdiplus::GraphicsPath card;
-        const float inset = std::max(0.5f, borderW * 0.5f);
-        addRoundedRect(card, inset, inset, static_cast<float>(cw) - borderW, static_cast<float>(ch) - borderW, rad);
+        if (idleMinimized && !morph) {
+            card.AddEllipse(inset, inset, static_cast<float>(cw) - inset * 2.0f, static_cast<float>(ch) - inset * 2.0f);
+        } else {
+            addRoundedRect(card, inset, inset, static_cast<float>(cw) - inset * 2.0f, static_cast<float>(ch) - inset * 2.0f, rad);
+        }
         Gdiplus::SolidBrush fill(gcol(bgColor));
-        Gdiplus::Pen stroke(gcol(borderColor), borderW);
+        Gdiplus::Pen stroke(gcol(borderColor), strokeW);
         g.FillPath(&fill, &card);
         g.DrawPath(&stroke, &card);
 
@@ -1362,12 +1396,22 @@ static void paint(HWND w) {
                     &fmtCenter, &plusB);
             }
 
-            // Dropdown chevron
-            Gdiplus::SolidBrush chevB(gcol(pal.muted, barAlpha));
-            const wchar_t* chevron = expanded ? (expandedUp ? L"▾" : L"▴") : (expandedUp ? L"▴" : L"▾");
-            g.DrawString(chevron, -1, &smallFont,
-                Gdiplus::RectF(static_cast<float>(r.right - px(30, dpi)), 0.0f, static_cast<float>(px(24, dpi)), fRowH),
-                &fmtCenter, &chevB);
+            // Crisp vector dropdown chevron (points down to expand, up when open or upward-anchored).
+            Gdiplus::Pen chevPen(gcol(pal.muted, barAlpha), std::max(1.25f, static_cast<float>(px(1, dpi)) * 1.4f));
+            chevPen.SetStartCap(Gdiplus::LineCapRound);
+            chevPen.SetEndCap(Gdiplus::LineCapRound);
+            chevPen.SetLineJoin(Gdiplus::LineJoinRound);
+            const float cvx = static_cast<float>(r.right - px(18, dpi));
+            const float cvy = fRowH * 0.5f;
+            const float cSpanX = static_cast<float>(px(4, dpi));
+            const float cSpanY = static_cast<float>(px(2, dpi));
+            const bool pointUp = expanded ? !expandedUp : expandedUp;
+            Gdiplus::PointF chevPts[3] = {
+                {cvx - cSpanX, pointUp ? (cvy + cSpanY) : (cvy - cSpanY)},
+                {cvx,          pointUp ? (cvy - cSpanY) : (cvy + cSpanY)},
+                {cvx + cSpanX, pointUp ? (cvy + cSpanY) : (cvy - cSpanY)},
+            };
+            g.DrawLines(&chevPen, chevPts, 3);
 
             // Detailed mode row 2: reset countdown
             if (mode == 2 && gauge.ready && !gauge.stale && ch >= px(58, dpi)) {
@@ -1385,33 +1429,85 @@ static void paint(HWND w) {
         if (ringAlpha > 2) {
             const float d = static_cast<float>(std::min(cw, ch));
             const float scale = d / static_cast<float>(px(idleDiameterLogical, dpi));
-            const float cx = cw * 0.5f;
-            const float cy = ch * 0.5f;
-            drawMiniRing(g, cx, cy, static_cast<float>(px(22, dpi)) * scale,
-                std::max(1.5f, static_cast<float>(px(3, dpi)) * scale), gauge.five, true, ringAlpha, pal);
-            drawMiniRing(g, cx, cy, static_cast<float>(px(16, dpi)) * scale,
-                std::max(1.5f, static_cast<float>(px(3, dpi)) * scale * 0.85f), gauge.week, false, ringAlpha, pal);
+            const float cx = d * 0.5f;
+            const float cy = static_cast<float>(ch) * 0.5f;
+            drawMiniRing(g, cx, cy, static_cast<float>(px(20, dpi)) * scale,
+                std::max(2.0f, static_cast<float>(px(3, dpi)) * scale), gauge.five, true, ringAlpha, pal);
+            drawMiniRing(g, cx, cy, static_cast<float>(px(14, dpi)) * scale,
+                std::max(1.8f, static_cast<float>(px(2, dpi)) * scale * 1.25f), gauge.week, false, ringAlpha, pal);
             wchar_t cnt[16]{};
             if (gauge.stale) wcscpy_s(cnt, L"–");
             else swprintf_s(cnt, L"%d", std::max(0, gauge.wait));
-            Gdiplus::Font cntFont(L"Consolas", std::max(8.0f, static_cast<float>(px(14, dpi)) * scale),
+            g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAlias);
+            Gdiplus::Font cntFont(L"Segoe UI", std::max(8.0f, static_cast<float>(px(13, dpi)) * scale),
                 Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
             Gdiplus::SolidBrush cntB(gcol(pal.ink, ringAlpha));
-            Gdiplus::StringFormat fmtCenter;
+            Gdiplus::StringFormat fmtCenter(Gdiplus::StringFormat::GenericTypographic());
             fmtCenter.SetAlignment(Gdiplus::StringAlignmentCenter);
             fmtCenter.SetLineAlignment(Gdiplus::StringAlignmentCenter);
-            g.DrawString(cnt, -1, &cntFont, Gdiplus::RectF(0.0f, 0.0f, static_cast<float>(cw), static_cast<float>(ch)), &fmtCenter, &cntB);
+            g.DrawString(cnt, -1, &cntFont,
+                Gdiplus::RectF(cx - d * 0.5f, cy - d * 0.5f, d, d), &fmtCenter, &cntB);
         }
     } else {
         HBRUSH bg = CreateSolidBrush(bgColor);
         FillRect(memDc, &r, bg);
         DeleteObject(bg);
     }
+}
 
-    BitBlt(screenDc, 0, 0, cw, ch, memDc, 0, 0, SRCCOPY);
-    SelectObject(memDc, oldBmp);
-    DeleteObject(memBmp);
-    DeleteDC(memDc);
+static void renderBar(const Rect* explicitFrame) {
+    if (!bar || !barLayered) return;
+    const Rect frame = explicitFrame ? *explicitFrame : windowRect(bar);
+    const int cw = frame.width();
+    const int ch = frame.height();
+    if (cw <= 0 || ch <= 0) return;
+
+    HDC screenDc = GetDC(nullptr);
+    if (!screenDc) return;
+    HDC memDc = CreateCompatibleDC(screenDc);
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = cw;
+    bmi.bmiHeader.biHeight = -ch; // top-down DIB
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+    void* bits = nullptr;
+    HBITMAP memBmp = CreateDIBSection(screenDc, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (memBmp && memDc) {
+        auto oldBmp = SelectObject(memDc, memBmp);
+        drawBarContents(memDc, cw, ch, dpiFor(bar));
+        POINT ptDst{frame.left, frame.top};
+        POINT ptSrc{0, 0};
+        SIZE sz{cw, ch};
+        BLENDFUNCTION bf{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+        UpdateLayeredWindow(bar, screenDc, &ptDst, &sz, memDc, &ptSrc, 0, &bf, ULW_ALPHA);
+        SelectObject(memDc, oldBmp);
+    }
+    if (memBmp) DeleteObject(memBmp);
+    if (memDc) DeleteDC(memDc);
+    ReleaseDC(nullptr, screenDc);
+}
+
+static void paint(HWND w) {
+    PAINTSTRUCT ps;
+    HDC screenDc = BeginPaint(w, &ps);
+    if (!barLayered) {
+        RECT r;
+        GetClientRect(w, &r);
+        const int cw = r.right - r.left;
+        const int ch = r.bottom - r.top;
+        if (cw > 0 && ch > 0) {
+            HDC memDc = CreateCompatibleDC(screenDc);
+            HBITMAP memBmp = CreateCompatibleBitmap(screenDc, cw, ch);
+            auto oldBmp = SelectObject(memDc, memBmp);
+            drawBarContents(memDc, cw, ch, dpiFor(w));
+            BitBlt(screenDc, 0, 0, cw, ch, memDc, 0, 0, SRCCOPY);
+            SelectObject(memDc, oldBmp);
+            DeleteObject(memBmp);
+            DeleteDC(memDc);
+        }
+    }
     EndPaint(w, &ps);
 }
 
@@ -1423,7 +1519,7 @@ static void finishDrag(bool commit) {
     const bool hadSnap = dragSnapEdge != 0;
     dragSnapEdge = 0;
     if (GetCapture() == bar) ReleaseCapture();
-    if (hadSnap && bar) InvalidateRect(bar, nullptr, FALSE);
+    if (hadSnap && bar) invalidateBar();
     if (!moved) {
         if (commit && navigate) {
             if (idleMinimized) {
@@ -1484,7 +1580,7 @@ extern "C" void PacerCapsuleSet(int value) {
     if (!bar) return;
     configureIdleTimer();
     layout();
-    InvalidateRect(bar, nullptr, FALSE);
+    invalidateBar();
 }
 
 extern "C" void PacerSetHostPid(int pid) {
@@ -1538,7 +1634,7 @@ static void menu() {
     else if (id == 200 || id == 201) {
         lang = id - 200;
         if (persist) put(settings, L"Lang", static_cast<DWORD>(lang));
-        InvalidateRect(bar, nullptr, FALSE);
+        invalidateBar();
         if (navigate) navigate(9);
     } else if (id >= 300 && id <= 305) {
         theme = id - 300;
@@ -1548,7 +1644,7 @@ static void menu() {
             const Rect br = windowRect(bar);
             updateBarRegion(br.width(), br.height(), px(barCornerRadiusLogical() * 2), false);
         }
-        InvalidateRect(bar, nullptr, FALSE);
+        invalidateBar();
         if (navigate) navigate(9);
     } else if (id && navigate) {
         navigate(id == 10 ? 0 : id);
@@ -1569,7 +1665,7 @@ static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         gauge = pending;
         ReleaseSRWLockShared(&gaugeLock);
         if (bar && !testing) layout();
-        InvalidateRect(w, nullptr, FALSE);
+        invalidateBar();
         if (trayAdded) {
             summary(tray.szTip, ARRAYSIZE(tray.szTip));
             Shell_NotifyIconW(NIM_MODIFY, &tray);
@@ -1645,7 +1741,7 @@ static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
                 const int panelY = dragStartPanelRect.top + (y - dragStartRect.top);
                 SetWindowPos(panel, nullptr, panelX, panelY, 0, 0, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE);
             }
-            if (dragSnapEdge != prevSnap) InvalidateRect(w, nullptr, FALSE);
+            if (dragSnapEdge != prevSnap) invalidateBar();
             return 0;
         }
         if (idleMinimized && (prefs & 128)) {
@@ -1754,7 +1850,9 @@ extern "C" void PacerStartCapsule(void* window, int fixture, int save, int test,
     const int initH = 42;
     const int initX = hasDetachedPos ? detachedX : work.right - initW - 16;
     const int initY = hasDetachedPos ? detachedY : work.top + 16;
-    bar = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, wc.lpszClassName, L"Codex Pacer",
+    barLayered = gdipToken != 0;
+    const DWORD barEx = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | (barLayered ? WS_EX_LAYERED : 0);
+    bar = CreateWindowExW(barEx, wc.lpszClassName, L"Codex Pacer",
         WS_POPUP, initX, initY, initW, initH, nullptr, nullptr, wc.hInstance, nullptr);
     if (!bar) return;
     if (!testing) {
@@ -1815,17 +1913,17 @@ extern "C" void PacerCapsuleSetTheme(int t) {
         const Rect br = windowRect(bar);
         updateBarRegion(br.width(), br.height(), px(barCornerRadiusLogical() * 2), false);
     }
-    if (bar) InvalidateRect(bar, nullptr, FALSE);
+    invalidateBar();
 }
 extern "C" int PacerCapsuleLang() { return lang; }
 extern "C" void PacerCapsuleSetLang(int l) {
     lang = l == 1 ? 1 : 0;
     if (persist) put(settings, L"Lang", static_cast<DWORD>(lang));
-    if (bar) InvalidateRect(bar, nullptr, FALSE);
+    invalidateBar();
 }
 extern "C" void PacerSetEditing(int v) {
     editing = v != 0;
-    if (bar) InvalidateRect(bar, nullptr, FALSE);
+    invalidateBar();
 }
 extern "C" int PacerGaugeTest() {
     wchar_t text[128];
