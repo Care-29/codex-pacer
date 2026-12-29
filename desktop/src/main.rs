@@ -316,11 +316,12 @@ fn main() {
     for w in &mut ctx.config_mut().app.windows {
         #[cfg(windows)]
         if !(smoke || bg_smoke || usage_check || panel_check_mode) {
-            // Tao reapplies its cached window styles on show and focus. Keep
-            // the WebView client aligned with the native dropdown rectangle.
+            // Tao reapplies its cached window styles on show and focus.
+            // Keep decorations off while allowing native borderless resizing
+            // handled by panelSubclassProc in native/windows/panel.cpp.
             w.decorations = false;
-            w.resizable = false;
-            w.shadow = false;
+            w.resizable = true;
+            w.shadow = true;
             w.skip_taskbar = true;
         }
         w.visible = false;
