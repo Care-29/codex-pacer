@@ -5,9 +5,15 @@
 #define _UNICODE
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include <algorithm>
+using std::max;
+using std::min;
 #include <windows.h>
 #include <windowsx.h>
+#include <commctrl.h>
 #include <dwmapi.h>
+#include <objidl.h>
+#include <gdiplus.h>
 #include <shellapi.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -30,6 +36,64 @@ struct Gauge {
 };
 static_assert(sizeof(Gauge) == 72, "Rust gauge ABI");
 
+struct ThemePalette {
+    COLORREF bg;
+    COLORREF bgExpanded;
+    COLORREF border;
+    COLORREF ink;
+    COLORREF muted;
+    COLORREF accent;
+    COLORREF low;
+    COLORREF crit;
+    COLORREF okStatus;
+    bool light;
+    float borderWidth;
+};
+
+static ThemePalette paletteFor(int t) {
+    switch (t) {
+    case 1: // Paper Bot
+        return {RGB(250, 248, 245), RGB(250, 248, 245), RGB(229, 225, 216),
+                RGB(24, 24, 27), RGB(113, 113, 122), RGB(31, 31, 31),
+                RGB(180, 83, 9), RGB(185, 28, 28), RGB(31, 31, 31), true, 1.0f};
+    case 2: // Sage Cat
+        return {RGB(255, 255, 255), RGB(255, 255, 255), RGB(226, 232, 240),
+                RGB(15, 23, 42), RGB(100, 116, 139), RGB(91, 122, 94),
+                RGB(180, 83, 9), RGB(185, 28, 28), RGB(91, 122, 94), true, 1.0f};
+    case 3: // 1-Bit Duck
+        return {RGB(243, 241, 235), RGB(243, 241, 235), RGB(28, 28, 28),
+                RGB(28, 28, 28), RGB(87, 83, 78), RGB(217, 155, 38),
+                RGB(180, 83, 9), RGB(185, 28, 28), RGB(217, 155, 38), true, 1.5f};
+    case 4: // Kaomoji CLI
+        return {RGB(18, 20, 23), RGB(18, 20, 23), RGB(38, 42, 48),
+                RGB(243, 244, 246), RGB(139, 148, 158), RGB(52, 211, 153),
+                RGB(251, 191, 36), RGB(248, 113, 113), RGB(52, 211, 153), false, 1.0f};
+    case 5: // Cobalt Ghost
+        return {RGB(15, 20, 31), RGB(15, 20, 31), RGB(30, 41, 59),
+                RGB(248, 250, 252), RGB(148, 163, 184), RGB(59, 107, 255),
+                RGB(251, 191, 36), RGB(248, 113, 113), RGB(34, 197, 94), false, 1.0f};
+    default: // Pixel Monster
+        return {RGB(20, 20, 20), RGB(24, 24, 24), RGB(42, 42, 42),
+                RGB(244, 244, 245), RGB(161, 161, 170), RGB(224, 108, 71),
+                RGB(224, 108, 71), RGB(248, 113, 113), RGB(34, 197, 94), false, 1.0f};
+    }
+}
+
+static Gdiplus::Color gcol(COLORREF c, BYTE alpha = 255) {
+    return Gdiplus::Color(alpha, GetRValue(c), GetGValue(c), GetBValue(c));
+}
+static COLORREF pctColor(double v, const ThemePalette& p) {
+    if (!std::isfinite(v) || v < 0.0) return p.muted;
+    if (v <= 10.0) return p.crit;
+    if (v <= 20.0) return p.low;
+    return p.ink;
+}
+static COLORREF statusColor(double minVal, bool guard, bool attention, const ThemePalette& p) {
+    if (attention || minVal == 0.0 || (minVal > 0.0 && minVal <= 10.0)) return p.crit;
+    if (guard || (minVal > 10.0 && minVal <= 20.0)) return p.low;
+    return p.okStatus;
+}
+
 static HWND panel, bar;
 static NOTIFYICONDATAW tray{};
 static UINT restart;
@@ -37,13 +101,17 @@ static void (*navigate)(int);
 static void (*clockChanged)();
 static Gauge pending{}, gauge{};
 static SRWLOCK gaugeLock = SRWLOCK_INIT;
+static ULONG_PTR gdipToken = 0;
+
 static const UINT refresh = WM_APP + 10;
 static const UINT trayClick = WM_APP + 11;
 static const UINT hostChangedMsg = WM_APP + 12;
-static const UINT_PTR timerAutoMini = 1;
+static const UINT_PTR timerIdlePoll = 1;
 static const UINT_PTR timerHostPoll = 2;
+static const UINT_PTR timerIdleMorph = 3;
+static const UINT_PTR panelSubclassId = 100;
 
-static bool testing, fixtureMode, persist, editing, trayAdded, mini;
+static bool testing, fixtureMode, persist, editing, trayAdded;
 static int prefs = 9, theme, lang;
 static const wchar_t* settings;
 static const wchar_t* appKey = L"Software\\Codex Pacer";
@@ -60,24 +128,46 @@ static HWINEVENTHOOK hookMin = nullptr;
 static HWINEVENTHOOK hookCloak = nullptr;
 static HWINEVENTHOOK hookFg = nullptr;
 
-// Docking, dropdown & drag state.
+// Docking, dropdown, resize & drag state.
 static Anchor anchor{1, 0.5, 0, 0};
 static bool pendingDockRebase = false;
 static bool hasDetachedPos = false;
 static int detachedX = 0;
 static int detachedY = 0;
+static int customWidth = 430;   // 96-DPI logical pixels
+static int customHeight = 560;  // 96-DPI logical pixels
 static bool expanded = false;
 static bool expandedUp = false;
+static bool inLayout = false;
+static bool panelSubclassed = false;
 static pacer_dock::DropdownFocus dropdownFocus;
 static int lastRgnW = 0;
 static int lastRgnH = 0;
 static int lastRgnR = 0;
+static bool lastRgnEllipse = false;
 static bool dragging = false;
 static bool dragMoved = false;
 static int dragSnapEdge = 0;
 static POINT dragDownScreen{};
 static Rect dragStartRect{};
 static Rect dragStartPanelRect{};
+
+// Idle dual-ring capsule & morph state.
+static bool idleMinimized = false;
+static bool idleMiniUp = false;
+static bool idleMorphing = false;
+static double idleBlend = 0.0;      // 0 = full bar, 1 = circular dual-ring
+static double idleFromBlend = 0.0;
+static double idleToBlend = 0.0;
+static Rect restingBarRect{};
+static Rect idleFromFrame{};
+static Rect idleToFrame{};
+static Rect idleHoverGrace{};
+static ULONGLONG idleMorphStart = 0;
+static ULONGLONG idleMorphDuration = 200;
+static bool trackingMouse = false;
+static int idleMenuDepth = 0;
+static const int idleDiameterLogical = 54;
 
 static DWORD get(const wchar_t* key, const wchar_t* name, DWORD fallback) {
     DWORD v = 0, n = sizeof(v);
@@ -140,6 +230,8 @@ static void saveDockState() {
     put(settings, L"HasDetached", hasDetachedPos ? 1u : 0u);
     putSigned(settings, L"DetachedX", static_cast<int32_t>(detachedX));
     putSigned(settings, L"DetachedY", static_cast<int32_t>(detachedY));
+    put(settings, L"CustomWidth", static_cast<DWORD>(pacer_dock::clampCustomWidth(customWidth)));
+    put(settings, L"CustomHeight", static_cast<DWORD>(pacer_dock::clampCustomHeight(customHeight)));
 }
 
 static void loadDockState() {
@@ -155,6 +247,8 @@ static void loadDockState() {
     hasDetachedPos = get(settings, L"HasDetached", 0) != 0;
     detachedX = getSigned(settings, L"DetachedX", 0);
     detachedY = getSigned(settings, L"DetachedY", 0);
+    customWidth = pacer_dock::clampCustomWidth(static_cast<int>(get(settings, L"CustomWidth", 430)));
+    customHeight = pacer_dock::clampCustomHeight(static_cast<int>(get(settings, L"CustomHeight", 560)));
 }
 
 struct MonitorList {
@@ -194,6 +288,18 @@ static unsigned activeBarDpi() {
         return dpiFor(hostHwnd);
     }
     return dpiFor(bar);
+}
+
+static int barCornerRadiusLogical() {
+    if (expanded) {
+        if (theme == 0 || theme == 4) return 10;
+        if (theme == 3) return 8;
+        return 12;
+    }
+    if ((prefs & 3) == 2 && gauge.ready) return theme == 3 ? 8 : 12;
+    if (theme == 0 || theme == 4) return 8;
+    if (theme == 3) return 6;
+    return 20;
 }
 
 struct HostSearch {
@@ -247,24 +353,199 @@ static bool shouldBeTopmost() {
     if ((prefs & 8) != 0) return true;
     return hostHwnd != nullptr && !targetFrame.empty() && isDockForeground();
 }
-static COLORREF themeBorderColor() {
-    if (theme == 1) return RGB(229, 225, 216);
-    if (theme == 2) return RGB(226, 232, 240);
-    if (theme == 3) return RGB(28, 28, 28);
-    return RGB(49, 61, 82);
-}
+
 static void applyPanelDwmTheme() {
     if (!panel || testing) return;
-    const BOOL darkMode = (theme == 1 || theme == 2 || theme == 3) ? FALSE : TRUE;
+    const ThemePalette pal = paletteFor(theme);
+    const BOOL darkMode = pal.light ? FALSE : TRUE;
     DwmSetWindowAttribute(panel, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &darkMode, sizeof(darkMode));
-    const COLORREF border = themeBorderColor();
+    const COLORREF border = pal.border;
     DwmSetWindowAttribute(panel, 34 /* DWMWA_BORDER_COLOR */, &border, sizeof(border));
+    RedrawWindow(panel, nullptr, nullptr, RDW_FRAME | RDW_INVALIDATE);
 }
+
+static void paintPanelRim(HWND hwnd) {
+    RECT wr{};
+    if (!GetWindowRect(hwnd, &wr)) return;
+    const int w = wr.right - wr.left;
+    const int h = wr.bottom - wr.top;
+    if (w <= 0 || h <= 0) return;
+    HDC dc = GetWindowDC(hwnd);
+    if (!dc) return;
+    const unsigned dpi = dpiFor(hwnd);
+    const int rim = px(5, dpi);
+    const ThemePalette pal = paletteFor(theme);
+    HBRUSH bg = CreateSolidBrush(pal.bgExpanded);
+    if (!expandedUp) {
+        RECT left{0, 0, rim, h};
+        RECT right{w - rim, 0, w, h};
+        RECT bot{0, h - rim, w, h};
+        FillRect(dc, &left, bg);
+        FillRect(dc, &right, bg);
+        FillRect(dc, &bot, bg);
+    } else {
+        RECT left{0, 0, rim, h};
+        RECT right{w - rim, 0, w, h};
+        RECT top{0, 0, w, rim};
+        FillRect(dc, &left, bg);
+        FillRect(dc, &right, bg);
+        FillRect(dc, &top, bg);
+    }
+    DeleteObject(bg);
+
+    HPEN borderPen = CreatePen(PS_SOLID, 1, pal.border);
+    auto oldPen = SelectObject(dc, borderPen);
+    auto oldBrush = SelectObject(dc, GetStockObject(NULL_BRUSH));
+    Rectangle(dc, 0, 0, w, h);
+    SelectObject(dc, oldPen);
+    DeleteObject(borderPen);
+
+    // Subtle diagonal resize grip indicator at the outer bottom-right / top-right corner.
+    HPEN gripPen = CreatePen(PS_SOLID, 1, pal.muted);
+    oldPen = SelectObject(dc, gripPen);
+    const int g = px(4, dpi);
+    if (!expandedUp) {
+        MoveToEx(dc, w - rim - g, h - 2, nullptr);
+        LineTo(dc, w - 2, h - rim - g);
+        MoveToEx(dc, w - rim, h - 2, nullptr);
+        LineTo(dc, w - 2, h - rim);
+    } else {
+        MoveToEx(dc, w - rim - g, 1, nullptr);
+        LineTo(dc, w - 2, rim + g - 1);
+        MoveToEx(dc, w - rim, 1, nullptr);
+        LineTo(dc, w - 2, rim - 1);
+    }
+    SelectObject(dc, oldPen);
+    SelectObject(dc, oldBrush);
+    DeleteObject(gripPen);
+    ReleaseDC(hwnd, dc);
+}
+
+static LRESULT CALLBACK panelSubclassProc(
+    HWND hwnd,
+    UINT msg,
+    WPARAM wp,
+    LPARAM lp,
+    UINT_PTR /*uIdSubclass*/,
+    DWORD_PTR /*dwRefData*/
+) {
+    switch (msg) {
+    case WM_NCCALCSIZE:
+        if (wp == TRUE && lp != 0) {
+            auto* ncp = reinterpret_cast<NCCALCSIZE_PARAMS*>(lp);
+            RECT& rc = ncp->rgrc[0];
+            const int rim = px(5, dpiFor(hwnd));
+            if (rc.right - rc.left > rim * 2 && rc.bottom - rc.top > rim) {
+                rc.left += rim;
+                rc.right -= rim;
+                if (expandedUp) rc.top += rim;
+                else rc.bottom -= rim;
+            }
+            return 0;
+        }
+        break;
+    case WM_NCPAINT:
+        paintPanelRim(hwnd);
+        return 0;
+    case WM_NCHITTEST: {
+        const LRESULT def = DefSubclassProc(hwnd, msg, wp, lp);
+        if (def != HTCLIENT && def != HTNOWHERE) return def;
+        const Rect wr = windowRect(hwnd);
+        if (wr.empty()) return def;
+        const unsigned dpi = dpiFor(hwnd);
+        const int edge = px(6, dpi);
+        const int corner = px(16, dpi);
+        const int sx = GET_X_LPARAM(lp);
+        const int sy = GET_Y_LPARAM(lp);
+        const bool onLeft = sx >= wr.left && sx < wr.left + edge;
+        const bool onRight = sx <= wr.right && sx > wr.right - edge;
+        const bool onBottom = !expandedUp && sy <= wr.bottom && sy > wr.bottom - edge;
+        const bool onTop = expandedUp && sy >= wr.top && sy < wr.top + edge;
+        const bool nearLeft = sx >= wr.left && sx < wr.left + corner;
+        const bool nearRight = sx <= wr.right && sx > wr.right - corner;
+        if (onBottom && nearRight) return HTBOTTOMRIGHT;
+        if (onBottom && nearLeft) return HTBOTTOMLEFT;
+        if (onTop && nearRight) return HTTOPRIGHT;
+        if (onTop && nearLeft) return HTTOPLEFT;
+        if (onBottom) return HTBOTTOM;
+        if (onTop) return HTTOP;
+        if (onRight) return HTRIGHT;
+        if (onLeft) return HTLEFT;
+        return def;
+    }
+    case WM_GETMINMAXINFO: {
+        auto* mmi = reinterpret_cast<MINMAXINFO*>(lp);
+        const unsigned dpi = dpiFor(hwnd);
+        mmi->ptMinTrackSize.x = px(360, dpi);
+        mmi->ptMinTrackSize.y = px(340, dpi);
+        mmi->ptMaxTrackSize.x = px(960, dpi);
+        return 0;
+    }
+    case WM_SIZE: {
+        const LRESULT res = DefSubclassProc(hwnd, msg, wp, lp);
+        if (!inLayout && expanded && !testing && bar && wp == SIZE_RESTORED && IsWindowVisible(hwnd)) {
+            const Rect pr = windowRect(hwnd);
+            const Rect br = windowRect(bar);
+            if (!pr.empty() && !br.empty()) {
+                const unsigned dpi = dpiFor(hwnd);
+                const int gap = px(4, dpi);
+                const int barH = br.height();
+                const int barTop = expandedUp ? (pr.bottom + gap) : (pr.top - gap - barH);
+                customWidth = pacer_dock::clampCustomWidth(pacer_dock::toLogical(pr.width(), dpi));
+                customHeight = pacer_dock::clampCustomHeight(pacer_dock::toLogical(pr.height(), dpi));
+                inLayout = true;
+                SetWindowPos(bar, nullptr, pr.left, barTop, pr.width(), barH,
+                    SWP_NOZORDER | SWP_NOACTIVATE);
+                const int rad = px(barCornerRadiusLogical() * 2, dpi);
+                lastRgnW = 0; // force refresh
+                lastRgnEllipse = false;
+                SetWindowRgn(bar, CreateRoundRectRgn(0, 0, pr.width() + 1, barH + 1, rad, rad), TRUE);
+                lastRgnW = pr.width();
+                lastRgnH = barH;
+                lastRgnR = rad;
+                InvalidateRect(bar, nullptr, FALSE);
+                inLayout = false;
+            }
+        }
+        return res;
+    }
+    case WM_EXITSIZEMOVE: {
+        const LRESULT res = DefSubclassProc(hwnd, msg, wp, lp);
+        if (expanded && !testing && bar) {
+            const Rect pr = windowRect(hwnd);
+            const Rect br = windowRect(bar);
+            const unsigned dpi = dpiFor(hwnd);
+            if (!pr.empty()) {
+                customWidth = pacer_dock::clampCustomWidth(pacer_dock::toLogical(pr.width(), dpi));
+                customHeight = pacer_dock::clampCustomHeight(pacer_dock::toLogical(pr.height(), dpi));
+            }
+            if (!(prefs & 64) && !br.empty()) {
+                const Rect hostWork = currentHostWork();
+                if (!hostWork.empty()) {
+                    anchor = pacer_dock::anchorForBar(hostWork, br, anchor.edge ? anchor.edge : 1, dpi);
+                }
+            } else if (!br.empty()) {
+                detachedX = br.left;
+                detachedY = br.top;
+                hasDetachedPos = true;
+            }
+            saveDockState();
+        }
+        return res;
+    }
+    case WM_NCDESTROY:
+        RemoveWindowSubclass(hwnd, panelSubclassProc, panelSubclassId);
+        panelSubclassed = false;
+        break;
+    }
+    return DefSubclassProc(hwnd, msg, wp, lp);
+}
+
 static void styleDropdownPanel() {
     if (!panel || testing) return;
     LONG_PTR style = GetWindowLongPtrW(panel, GWL_STYLE);
-    style &= ~(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU | WS_BORDER);
-    style |= WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS;
+    style &= ~(WS_CAPTION | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU | WS_BORDER);
+    style |= WS_POPUP | WS_THICKFRAME | WS_CLIPCHILDREN | WS_CLIPSIBLINGS;
     SetWindowLongPtrW(panel, GWL_STYLE, style);
     LONG_PTR ex = GetWindowLongPtrW(panel, GWL_EXSTYLE);
     ex |= WS_EX_TOOLWINDOW;
@@ -273,6 +554,9 @@ static void styleDropdownPanel() {
     const DWORD cornerRound = 2; // DWMWCP_ROUND
     DwmSetWindowAttribute(panel, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &cornerRound, sizeof(cornerRound));
     applyPanelDwmTheme();
+    if (!panelSubclassed) {
+        panelSubclassed = SetWindowSubclass(panel, panelSubclassProc, panelSubclassId, 0) != FALSE;
+    }
     SetWindowPos(panel, nullptr, 0, 0, 0, 0,
         SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
@@ -317,7 +601,6 @@ static void syncOrder(bool wantVisible) {
             SetWindowPos(panel, HWND_TOPMOST, 0, 0, 0, 0, zFlags);
         }
         if (!barTopmost || (panelVisible && GetWindow(panel, GW_HWNDPREV) != bar)) {
-            // Keep bar directly above panel in the topmost band without hiding either.
             SetWindowPos(bar, HWND_TOPMOST, 0, 0, 0, 0, zFlags);
         }
         return;
@@ -351,12 +634,20 @@ static void syncOrder(bool wantVisible) {
     }
 }
 
-static void updateRoundRegion(int w, int h, int radius) {
-    if (w == lastRgnW && h == lastRgnH && radius == lastRgnR) return;
+static void updateBarRegion(int w, int h, int radius, bool ellipse) {
+    if (w == lastRgnW && h == lastRgnH && radius == lastRgnR && ellipse == lastRgnEllipse) return;
     lastRgnW = w;
     lastRgnH = h;
     lastRgnR = radius;
-    SetWindowRgn(bar, CreateRoundRectRgn(0, 0, w + 1, h + 1, radius, radius), TRUE);
+    lastRgnEllipse = ellipse;
+    HRGN rgn = ellipse
+        ? CreateEllipticRgn(0, 0, w + 1, h + 1)
+        : CreateRoundRectRgn(0, 0, w + 1, h + 1, radius, radius);
+    SetWindowRgn(bar, rgn, TRUE);
+}
+
+static RECT plusHitRect(const RECT& r, unsigned dpi) {
+    return RECT{r.right - px(62, dpi), 0, r.right - px(32, dpi), r.bottom};
 }
 
 extern "C" int PacerCanHide() {
@@ -364,15 +655,17 @@ extern "C" int PacerCanHide() {
 }
 extern "C" int PacerAddEnabled() { return gauge.ready && !editing && !gauge.stale; }
 
-static void layout() {
-    if (!bar) return;
-    const bool hostVisible = fixtureMode || !targetFrame.empty();
-    const bool wantVisible = !testing && ((expanded && panel != nullptr) || (!(prefs & 16) && ((prefs & 8) || hostVisible)));
-    const unsigned dpi = activeBarDpi();
-    const bool isMini = mini && !expanded;
-    const int compactW = px(isMini ? 104 : (prefs & 3) == 0 ? 238 : 310, dpi);
-    const int barH = px(!isMini && (prefs & 3) == 2 ? 68 : 42, dpi);
-    const Rect current = windowRect(bar);
+static void stopIdleMorph() {
+    if (bar) KillTimer(bar, timerIdleMorph);
+    idleMorphing = false;
+}
+
+static Rect computeRestingBar(unsigned dpi, Rect* outHostWork, Rect* outScreenWork, bool* outRebased) {
+    const int compactW = px((prefs & 3) == 0 ? 238 : 310, dpi);
+    const int barH = px((prefs & 3) == 2 && gauge.ready ? 64 : 42, dpi);
+    const Rect current = (idleMinimized || idleMorphing) && !restingBarRect.empty()
+        ? restingBarRect
+        : windowRect(bar);
     Rect baseBar{current.left, current.top, current.left + compactW, current.top + barH};
     Rect hostWork{};
     Rect screenWork{};
@@ -403,8 +696,6 @@ static void layout() {
         screenWork = monitorWorkForRect(baseBar);
         baseBar = pacer_dock::constrainRect(baseBar, screenWork);
     } else {
-        // Docked preference is on, but host is currently unavailable/minimized.
-        // Keep the current visible position inside its monitor work area.
         if (current.empty()) {
             const Rect work = monitorWorkForRect(Rect{0, 0, 1, 1});
             baseBar = Rect{work.right - compactW - px(16, dpi), work.top + px(16, dpi),
@@ -413,16 +704,120 @@ static void layout() {
         screenWork = monitorWorkForRect(baseBar);
         baseBar = pacer_dock::constrainRect(baseBar, screenWork);
     }
+    if (outHostWork) *outHostWork = hostWork;
+    if (outScreenWork) *outScreenWork = screenWork;
+    if (outRebased) *outRebased = rebased;
+    return baseBar;
+}
+
+static bool idleEligible() {
+    return (prefs & 128) != 0 && bar && IsWindowVisible(bar) && !testing && !(prefs & 16) &&
+        gauge.ready && !expanded && !dragging && idleMenuDepth == 0 &&
+        (fixtureMode || (prefs & 8) || !targetFrame.empty());
+}
+
+static void applyMorphFrame(ULONGLONG now) {
+    if (!idleMorphing || !bar) return;
+    const double raw = idleMorphDuration > 0
+        ? static_cast<double>(now - idleMorphStart) / static_cast<double>(idleMorphDuration)
+        : 1.0;
+    const double fraction = pacer_dock::unit(raw);
+    const double eased = pacer_dock::softStep(fraction);
+    const Rect frame = fraction >= 1.0 ? idleToFrame : pacer_dock::mixRect(idleFromFrame, idleToFrame, eased);
+    idleBlend = fraction >= 1.0 ? idleToBlend : (idleFromBlend + (idleToBlend - idleFromBlend) * eased);
+    const unsigned dpi = activeBarDpi();
+    const int baseRad = px(barCornerRadiusLogical(), dpi);
+    const int minDim = std::min(frame.width(), frame.height());
+    const int rPx = static_cast<int>(std::llround(baseRad * (1.0 - idleBlend) + (minDim / 2.0) * idleBlend));
+    inLayout = true;
+    SetWindowPos(bar, nullptr, frame.left, frame.top, frame.width(), frame.height(),
+        SWP_NOZORDER | SWP_NOACTIVATE);
+    updateBarRegion(frame.width(), frame.height(), rPx * 2, fraction >= 1.0 && idleMinimized);
+    inLayout = false;
+    InvalidateRect(bar, nullptr, FALSE);
+    UpdateWindow(bar);
+    if (fraction >= 1.0) {
+        stopIdleMorph();
+        idleBlend = idleToBlend;
+    }
+}
+
+static void setIdleMinimized(bool wantMini, bool animate) {
+    if (!bar) return;
+    if (idleMinimized == wantMini && !idleMorphing) return;
+    if (wantMini && !idleEligible()) return;
+    const unsigned dpi = activeBarDpi();
+    Rect hostWork{}, screenWork{};
+    const Rect rest = computeRestingBar(dpi, &hostWork, &screenWork, nullptr);
+    restingBarRect = rest;
+    if (wantMini && !idleMorphing) {
+        idleMiniUp = (anchor.edge == 3) ||
+            (!anchor.edge && pacer_dock::pickVerticalEdge(rest, hostWork, screenWork) == 3);
+    }
+    const int d = px(idleDiameterLogical, dpi);
+    const Rect ringFrame = pacer_dock::miniFrameForBar(rest, screenWork, d, idleMiniUp);
+    idleHoverGrace = wantMini ? Rect{} : ringFrame;
+    idleMinimized = wantMini;
+    const Rect target = wantMini ? ringFrame : rest;
+    const double targetBlend = wantMini ? 1.0 : 0.0;
+
+    if (!animate || testing || !IsWindowVisible(bar)) {
+        stopIdleMorph();
+        idleBlend = targetBlend;
+        inLayout = true;
+        SetWindowPos(bar, nullptr, target.left, target.top, target.width(), target.height(),
+            SWP_NOZORDER | SWP_NOACTIVATE);
+        updateBarRegion(target.width(), target.height(),
+            wantMini ? d : px(barCornerRadiusLogical() * 2, dpi), wantMini);
+        inLayout = false;
+        InvalidateRect(bar, nullptr, FALSE);
+        return;
+    }
+
+    idleFromFrame = windowRect(bar);
+    idleToFrame = target;
+    idleFromBlend = idleBlend;
+    idleToBlend = targetBlend;
+    idleMorphStart = GetTickCount64();
+    const double travel = std::max(std::abs(idleToBlend - idleFromBlend),
+        std::min(1.0, std::abs(target.width() - idleFromFrame.width()) / 260.0));
+    idleMorphDuration = static_cast<ULONGLONG>(std::max(80.0, 200.0 * travel));
+    idleMorphing = true;
+    SetTimer(bar, timerIdleMorph, 16, nullptr);
+    applyMorphFrame(idleMorphStart);
+}
+
+static void layout() {
+    if (!bar || inLayout) return;
+    inLayout = true;
+    const bool hostVisible = fixtureMode || !targetFrame.empty();
+    const bool wantVisible = !testing && ((expanded && panel != nullptr) || (!(prefs & 16) && ((prefs & 8) || hostVisible)));
+    const unsigned dpi = activeBarDpi();
+    const bool docked = !(prefs & 64) && anchor.edge != 0;
+
+    Rect hostWork{}, screenWork{};
+    bool rebased = false;
+    const Rect baseBar = computeRestingBar(dpi, &hostWork, &screenWork, &rebased);
+
+    if ((idleMinimized || idleMorphing) && (!idleEligible() || !wantVisible || expanded)) {
+        stopIdleMorph();
+        idleMinimized = false;
+        idleBlend = 0.0;
+        idleHoverGrace = Rect{};
+    }
+
+    if (!idleMinimized && !idleMorphing) {
+        restingBarRect = baseBar;
+    }
 
     Rect targetBar = baseBar;
     Rect targetPanel{};
     const bool showDropdown = expanded && !testing && panel != nullptr;
     if (showDropdown) {
-        const int expandW = px(430, dpi);
-        const int expandH = px(560, dpi);
-        const int minPanelH = px(420, dpi);
+        const int expandW = px(pacer_dock::clampCustomWidth(customWidth), dpi);
+        const int expandH = px(pacer_dock::clampCustomHeight(customHeight), dpi);
+        const int minPanelH = px(340, dpi);
         const int gap = px(4, dpi);
-        // Keep centered bars horizontally centered as they widen for the dropdown.
         Rect seed = baseBar;
         if (docked && !hostWork.empty() && anchor.ratio > 0.3 && anchor.ratio < 0.7) {
             const int cx = baseBar.midX();
@@ -432,13 +827,25 @@ static void layout() {
             seed, expandW, expandH, minPanelH, gap, hostWork, screenWork, docked ? anchor.edge : 0);
         targetBar = ex.bar;
         targetPanel = ex.panel;
-        expandedUp = ex.expandUp;
+        if (expandedUp != ex.expandUp) {
+            expandedUp = ex.expandUp;
+            if (panel) {
+                SetWindowPos(panel, nullptr, 0, 0, 0, 0,
+                    SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+        }
     } else {
         expandedUp = (anchor.edge == 3);
+        if (idleMinimized) {
+            restingBarRect = baseBar;
+            const int d = px(idleDiameterLogical, dpi);
+            targetBar = pacer_dock::miniFrameForBar(baseBar, screenWork, d, idleMiniUp);
+        }
     }
 
     const int w = targetBar.width();
     const int h = targetBar.height();
+    const Rect current = windowRect(bar);
     const bool wantTopmost = shouldBeTopmost();
     const bool isCurrentlyTopmost = (GetWindowLongPtrW(bar, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
     UINT flags = SWP_NOACTIVATE | (wantVisible ? SWP_SHOWWINDOW : SWP_HIDEWINDOW);
@@ -448,10 +855,14 @@ static void layout() {
     }
     const bool geometryChanged = !targetBar.same(current);
     const bool visibilityChanged = (IsWindowVisible(bar) != 0) != wantVisible;
-    if (geometryChanged || visibilityChanged || wantTopmost != isCurrentlyTopmost) {
+    if (!idleMorphing && (geometryChanged || visibilityChanged || wantTopmost != isCurrentlyTopmost)) {
         SetWindowPos(bar, zOrder, targetBar.left, targetBar.top, w, h, flags);
-        updateRoundRegion(w, h, px(24, dpi));
+        updateBarRegion(w, h,
+            idleMinimized ? h : px(barCornerRadiusLogical() * 2, dpi),
+            idleMinimized);
         InvalidateRect(bar, nullptr, FALSE);
+    } else if (idleMorphing && visibilityChanged) {
+        SetWindowPos(bar, zOrder, 0, 0, 0, 0, flags | SWP_NOMOVE | SWP_NOSIZE);
     }
     if (showDropdown && !targetPanel.empty()) {
         const Rect curPanel = windowRect(panel);
@@ -461,15 +872,55 @@ static void layout() {
                 SWP_NOZORDER | SWP_NOACTIVATE);
         }
     }
+    inLayout = false;
     if (wantVisible) syncOrder(true);
     if (rebased) saveDockState();
+}
+
+static bool pointerOverCapsule() {
+    POINT p{};
+    if (!GetCursorPos(&p)) return false;
+    const Rect br = windowRect(bar);
+    if (p.x >= br.left && p.x < br.right && p.y >= br.top && p.y < br.bottom) {
+        return WindowFromPoint(p) == bar;
+    }
+    if (!idleHoverGrace.empty() && idleHoverGrace.intersects(br) &&
+        p.x >= idleHoverGrace.left && p.x < idleHoverGrace.right &&
+        p.y >= idleHoverGrace.top && p.y < idleHoverGrace.bottom) {
+        return true;
+    }
+    idleHoverGrace = Rect{};
+    return false;
+}
+
+static void checkIdlePointer() {
+    if (testing || !(prefs & 128)) return;
+    if (!idleEligible()) {
+        if (idleMinimized || idleMorphing) {
+            setIdleMinimized(false, false);
+        }
+        return;
+    }
+    const bool busy = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+    if (busy) return;
+    setIdleMinimized(!pointerOverCapsule(), true);
+}
+
+static void configureIdleTimer() {
+    if (!bar) return;
+    if ((prefs & 128) && !testing) {
+        SetTimer(bar, timerIdlePoll, 80, nullptr);
+    } else {
+        KillTimer(bar, timerIdlePoll);
+        if (idleMinimized || idleMorphing) setIdleMinimized(false, true);
+    }
 }
 
 static void checkDropdownFocus(bool foregroundEvent, bool lostWindow) {
     const bool active = hostPid > 0 && foregroundPid() == static_cast<DWORD>(hostPid);
     if (dropdownFocus.update(active, foregroundEvent, lostWindow, (prefs & 8) != 0,
                              expanded, editing) && navigate) {
-        navigate(6); // Retain the Rust-side guard check before hiding the panel.
+        navigate(6);
     }
 }
 
@@ -500,8 +951,6 @@ static void CALLBACK winEventProc(
 ) {
     if (!bar || testing || fixtureMode || dragging) return;
     if (event == EVENT_SYSTEM_FOREGROUND) {
-        // The user may have visited another app between Pacer and Codex.
-        // Ignore stale callbacks referring to a no-longer-foreground HWND.
         checkDropdownFocus(hwnd != nullptr && hwnd == GetForegroundWindow(), false);
         if (!(prefs & 16) || expanded) {
             syncOrder(true);
@@ -567,69 +1016,402 @@ static void summary(wchar_t* text, size_t n) {
         prefs & 4 ? 100 - gauge.week : gauge.week);
 }
 
+static int currentKaomojiMood() {
+    if (!gauge.ready) return 0;
+    const double minRem = std::min(gauge.five, gauge.week);
+    const double maxUsed = (std::isfinite(minRem) && minRem >= 0.0) ? (100.0 - minRem) : 0.0;
+    return maxUsed >= 90.0 ? 2 : maxUsed >= 70.0 ? 1 : 0;
+}
+
+static void addRoundedRect(Gdiplus::GraphicsPath& path, float x, float y, float w, float h, float r) {
+    const float maxR = std::min(w, h) * 0.5f;
+    const float rr = std::max(0.0f, std::min(r, maxR));
+    if (rr <= 0.5f) {
+        path.AddRectangle(Gdiplus::RectF(x, y, w, h));
+        return;
+    }
+    const float d = rr * 2.0f;
+    path.AddArc(x, y, d, d, 180.0f, 90.0f);
+    path.AddArc(x + w - d, y, d, d, 270.0f, 90.0f);
+    path.AddArc(x + w - d, y + h - d, d, d, 0.0f, 90.0f);
+    path.AddArc(x, y + h - d, d, d, 90.0f, 90.0f);
+    path.CloseFigure();
+}
+
+static void drawMascot(Gdiplus::Graphics& g, float ox, float oy, float boxW, float boxH, int th, BYTE alpha) {
+    if (alpha == 0) return;
+    if (th == 0) { // Pixel Monster
+        static const uint16_t rows[8] = {
+            0x0104, 0x0088, 0x01FC, 0x036E, 0x07FF, 0x05FD, 0x0505, 0x00D8
+        };
+        const float cell = std::min(boxW / 12.0f, boxH / 9.0f);
+        const float sx = ox + (boxW - 11.0f * cell) * 0.5f;
+        const float sy = oy + (boxH - 8.0f * cell) * 0.5f;
+        Gdiplus::SolidBrush body(Gdiplus::Color(alpha, 224, 108, 71));
+        for (int r = 0; r < 8; ++r) {
+            for (int c = 0; c < 11; ++c) {
+                if ((rows[r] >> (10 - c)) & 1) {
+                    g.FillRectangle(&body, sx + c * cell, sy + r * cell, cell + 0.3f, cell + 0.3f);
+                }
+            }
+        }
+        Gdiplus::SolidBrush eye(Gdiplus::Color(alpha, 255, 255, 255));
+        g.FillRectangle(&eye, sx + 3 * cell, sy + 3 * cell, cell, cell);
+        g.FillRectangle(&eye, sx + 7 * cell, sy + 3 * cell, cell, cell);
+    } else if (th == 1) { // Paper Bot
+        const float s = std::min(boxW, boxH) / 18.0f;
+        const float sx = ox + (boxW - 18.0f * s) * 0.5f;
+        const float sy = oy + (boxH - 18.0f * s) * 0.5f;
+        Gdiplus::Pen inkPen(Gdiplus::Color(alpha, 31, 31, 31), 1.4f * s);
+        Gdiplus::SolidBrush inkBrush(Gdiplus::Color(alpha, 31, 31, 31));
+        Gdiplus::SolidBrush headFill(Gdiplus::Color(alpha, 250, 248, 245));
+        g.DrawLine(&inkPen, sx + 9 * s, sy + 1.5f * s, sx + 9 * s, sy + 4.5f * s);
+        g.FillEllipse(&inkBrush, sx + 7.9f * s, sy + 0.4f * s, 2.2f * s, 2.2f * s);
+        Gdiplus::GraphicsPath head;
+        addRoundedRect(head, sx + 2.5f * s, sy + 4.5f * s, 13.0f * s, 11.0f * s, 3.0f * s);
+        g.FillPath(&headFill, &head);
+        g.DrawPath(&inkPen, &head);
+        Gdiplus::GraphicsPath visor;
+        addRoundedRect(visor, sx + 4.5f * s, sy + 6.9f * s, 9.0f * s, 6.2f * s, 1.5f * s);
+        g.FillPath(&inkBrush, &visor);
+        g.FillEllipse(&headFill, sx + 6.4f * s, sy + 8.8f * s, 1.8f * s, 1.8f * s);
+        g.FillEllipse(&headFill, sx + 9.8f * s, sy + 8.8f * s, 1.8f * s, 1.8f * s);
+    } else if (th == 2) { // Sage Cat (cute black cat face)
+        const float s = std::min(boxW, boxH) / 22.0f;
+        const float sx = ox + (boxW - 22.0f * s) * 0.5f;
+        const float sy = oy + (boxH - 20.0f * s) * 0.5f;
+        Gdiplus::SolidBrush catBrush(Gdiplus::Color(alpha, 17, 17, 17));
+        Gdiplus::PointF earPts[7] = {
+            {sx + 2.5f * s, sy + 17.0f * s},
+            {sx + 2.5f * s, sy + 6.0f * s},
+            {sx + 6.0f * s, sy + 2.0f * s},
+            {sx + 9.0f * s, sy + 6.2f * s},
+            {sx + 13.0f * s, sy + 6.2f * s},
+            {sx + 16.0f * s, sy + 2.0f * s},
+            {sx + 19.5f * s, sy + 6.0f * s},
+        };
+        Gdiplus::GraphicsPath cat;
+        cat.AddLines(earPts, 7);
+        cat.AddLine(sx + 19.5f * s, sy + 6.0f * s, sx + 19.5f * s, sy + 17.0f * s);
+        cat.CloseFigure();
+        g.FillPath(&catBrush, &cat);
+        Gdiplus::SolidBrush white(Gdiplus::Color(alpha, 255, 255, 255));
+        g.FillEllipse(&white, sx + 5.0f * s, sy + 9.0f * s, 4.6f * s, 4.6f * s);
+        g.FillEllipse(&white, sx + 12.4f * s, sy + 9.0f * s, 4.6f * s, 4.6f * s);
+        g.FillEllipse(&catBrush, sx + 6.2f * s, sy + 10.0f * s, 2.5f * s, 2.5f * s);
+        g.FillEllipse(&catBrush, sx + 13.4f * s, sy + 10.0f * s, 2.5f * s, 2.5f * s);
+        g.FillEllipse(&white, sx + 6.5f * s, sy + 10.2f * s, 1.0f * s, 1.0f * s);
+        g.FillEllipse(&white, sx + 13.7f * s, sy + 10.2f * s, 1.0f * s, 1.0f * s);
+    } else if (th == 3) { // 1-Bit Duck
+        static const uint16_t duck[12] = {
+            0x03C0, 0x0420, 0x0850, 0x081E, 0x0810, 0x0430,
+            0x1808, 0x2008, 0x27C8, 0x2008, 0x1FF0, 0x0440
+        };
+        const float cell = std::min(boxW / 15.0f, boxH / 13.0f);
+        const float sx = ox + (boxW - 14.0f * cell) * 0.5f;
+        const float sy = oy + (boxH - 12.0f * cell) * 0.5f;
+        Gdiplus::SolidBrush ink(Gdiplus::Color(alpha, 28, 28, 28));
+        for (int r = 0; r < 12; ++r) {
+            for (int c = 0; c < 14; ++c) {
+                if ((duck[r] >> (13 - c)) & 1) {
+                    g.FillRectangle(&ink, sx + c * cell, sy + r * cell, cell + 0.3f, cell + 0.3f);
+                }
+            }
+        }
+    } else if (th == 4) { // Kaomoji CLI badge
+        const int mood = currentKaomojiMood();
+        const wchar_t* face = mood == 2 ? L"(×_×)" : mood == 1 ? L"(•_•)" : L"(•‿•)";
+        const Gdiplus::Color fg = mood == 2 ? Gdiplus::Color(alpha, 248, 113, 113)
+            : mood == 1 ? Gdiplus::Color(alpha, 251, 191, 36) : Gdiplus::Color(alpha, 52, 211, 153);
+        const Gdiplus::Color bg = mood == 2 ? Gdiplus::Color(alpha, 41, 28, 30)
+            : mood == 1 ? Gdiplus::Color(alpha, 39, 34, 25) : Gdiplus::Color(alpha, 30, 36, 33);
+        const Gdiplus::Color bd = mood == 2 ? Gdiplus::Color(alpha, 75, 40, 43)
+            : mood == 1 ? Gdiplus::Color(alpha, 70, 58, 33) : Gdiplus::Color(alpha, 46, 59, 52);
+        Gdiplus::GraphicsPath pill;
+        addRoundedRect(pill, ox, oy + 2.0f, boxW, boxH - 4.0f, 5.0f);
+        Gdiplus::SolidBrush bgB(bg);
+        Gdiplus::Pen bdP(bd, 1.0f);
+        g.FillPath(&bgB, &pill);
+        g.DrawPath(&bdP, &pill);
+        Gdiplus::Font font(L"Consolas", std::max(7.0f, (boxH - 4.0f) * 0.45f), Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+        Gdiplus::SolidBrush fgB(fg);
+        Gdiplus::StringFormat fmt;
+        fmt.SetAlignment(Gdiplus::StringAlignmentCenter);
+        fmt.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+        g.DrawString(face, -1, &font, Gdiplus::RectF(ox, oy + 2.0f, boxW, boxH - 4.0f), &fmt, &fgB);
+    } else { // Cobalt Ghost
+        const float s = std::min(boxW, boxH) / 18.0f;
+        const float sx = ox + (boxW - 16.0f * s) * 0.5f;
+        const float sy = oy + (boxH - 18.0f * s) * 0.5f;
+        Gdiplus::GraphicsPath gp;
+        gp.AddArc(sx + 1.5f * s, sy + 1.5f * s, 13.0f * s, 13.0f * s, 180.0f, 180.0f);
+        gp.AddLine(sx + 14.5f * s, sy + 8.0f * s, sx + 14.5f * s, sy + 15.5f * s);
+        gp.AddLine(sx + 14.5f * s, sy + 15.5f * s, sx + 11.8f * s, sy + 13.5f * s);
+        gp.AddLine(sx + 11.8f * s, sy + 13.5f * s, sx + 9.5f * s, sy + 15.8f * s);
+        gp.AddLine(sx + 9.5f * s, sy + 15.8f * s, sx + 6.5f * s, sy + 15.8f * s);
+        gp.AddLine(sx + 6.5f * s, sy + 15.8f * s, sx + 4.2f * s, sy + 13.5f * s);
+        gp.AddLine(sx + 4.2f * s, sy + 13.5f * s, sx + 1.5f * s, sy + 15.5f * s);
+        gp.CloseFigure();
+        Gdiplus::SolidBrush ghost(Gdiplus::Color(alpha, 59, 107, 255));
+        g.FillPath(&ghost, &gp);
+        Gdiplus::SolidBrush eye(Gdiplus::Color(alpha, 248, 250, 252));
+        g.FillEllipse(&eye, sx + 4.7f * s, sy + 7.2f * s, 2.2f * s, 2.2f * s);
+        g.FillEllipse(&eye, sx + 9.1f * s, sy + 7.2f * s, 2.2f * s, 2.2f * s);
+    }
+}
+
+static void drawMiniRing(
+    Gdiplus::Graphics& g,
+    float cx,
+    float cy,
+    float radius,
+    float lineW,
+    double value,
+    bool outer,
+    BYTE alpha,
+    const ThemePalette& pal
+) {
+    if (alpha == 0) return;
+    const bool valid = std::isfinite(value) && value >= 0.0 && value <= 100.0 && !gauge.stale;
+    const double frac = valid ? ((prefs & 4) ? (100.0 - value) : value) / 100.0 : -1.0;
+    const float d = radius * 2.0f;
+    const float x = cx - radius;
+    const float y = cy - radius;
+
+    if (frac < 0.0) {
+        Gdiplus::Pen dashPen(gcol(pal.muted, static_cast<BYTE>(alpha * 0.8f)), lineW);
+        Gdiplus::REAL dashes[2] = {2.0f, 2.0f};
+        dashPen.SetDashPattern(dashes, 2);
+        g.DrawEllipse(&dashPen, x, y, d, d);
+        return;
+    }
+
+    Gdiplus::Pen trackPen(gcol(pal.muted, static_cast<BYTE>(alpha * 0.24f)), lineW);
+    g.DrawEllipse(&trackPen, x, y, d, d);
+    if (frac <= 0.0) return;
+
+    const COLORREF col = value <= 20.0 ? pctColor(value, pal) : (outer ? pal.accent : pal.muted);
+    Gdiplus::Pen fillPen(gcol(col, alpha), lineW);
+    fillPen.SetStartCap(theme == 3 ? Gdiplus::LineCapFlat : Gdiplus::LineCapRound);
+    fillPen.SetEndCap(theme == 3 ? Gdiplus::LineCapFlat : Gdiplus::LineCapRound);
+    if (frac >= 1.0) {
+        g.DrawEllipse(&fillPen, x, y, d, d);
+    } else {
+        g.DrawArc(&fillPen, x, y, d, d, -90.0f, static_cast<Gdiplus::REAL>(360.0 * frac));
+    }
+}
+
+static void resetCountdownLine(wchar_t* out, size_t n) {
+    const int64_t now = _time64(nullptr);
+    auto fmtPart = [](int64_t reset, int64_t cur, wchar_t* buf, size_t sz) {
+        if (reset <= 0) { wcscpy_s(buf, sz, lang ? L"N/A" : L"暂不可用"); return; }
+        if (reset <= cur) { wcscpy_s(buf, sz, lang ? L"pending" : L"待刷新"); return; }
+        const int64_t sec = reset - cur;
+        if (sec < 60) { wcscpy_s(buf, sz, lang ? L"<1m" : L"1分钟内"); return; }
+        const int64_t d = sec / 86400;
+        const int64_t h = (sec / 3600) % 24;
+        const int64_t m = (sec / 60) % 60;
+        if (lang) {
+            if (d) swprintf_s(buf, sz, L"%lldd %lldh", d, h);
+            else if (h && m) swprintf_s(buf, sz, L"%lldh %lldm", h, m);
+            else if (h) swprintf_s(buf, sz, L"%lldh", h);
+            else swprintf_s(buf, sz, L"%lldm", m);
+        } else {
+            if (d) swprintf_s(buf, sz, L"%lld天%lld小时", d, h);
+            else if (h && m) swprintf_s(buf, sz, L"%lld小时%lld分", h, m);
+            else if (h) swprintf_s(buf, sz, L"%lld小时", h);
+            else swprintf_s(buf, sz, L"%lld分钟", m);
+        }
+    };
+    wchar_t fBuf[48]{}, wBuf[48]{};
+    fmtPart(gauge.freset, now, fBuf, 48);
+    fmtPart(gauge.wreset, now, wBuf, 48);
+    if (lang) swprintf_s(out, n, L"5h resets %s  ·  7d resets %s", fBuf, wBuf);
+    else swprintf_s(out, n, L"5h %s后重置  ·  周 %s后重置", fBuf, wBuf);
+}
+
 static void paint(HWND w) {
     PAINTSTRUCT ps;
-    HDC dc = BeginPaint(w, &ps);
+    HDC screenDc = BeginPaint(w, &ps);
     RECT r;
     GetClientRect(w, &r);
-    const unsigned dpi = dpiFor(w);
-    const COLORREF accents[] = {
-        RGB(91, 229, 183), RGB(255, 197, 129), RGB(171, 216, 140),
-        RGB(255, 212, 77), RGB(81, 243, 121), RGB(139, 175, 255)
-    };
-    const COLORREF accent = gauge.attention ? RGB(255, 161, 110) : accents[theme];
-    const COLORREF borderColor = dragSnapEdge != 0 ? accent : RGB(49, 61, 82);
-    const int rad = px(24, dpi);
-    HBRUSH bg = CreateSolidBrush(RGB(24, 31, 43));
-    HPEN pen = CreatePen(PS_SOLID, dragSnapEdge != 0 ? px(2, dpi) : 1, borderColor);
-    auto oldBrush = SelectObject(dc, bg);
-    auto oldPen = SelectObject(dc, pen);
-    RoundRect(dc, 0, 0, r.right, r.bottom, rad, rad);
-    SelectObject(dc, oldPen);
-    SelectObject(dc, oldBrush);
-    DeleteObject(pen);
-    DeleteObject(bg);
+    const int cw = r.right - r.left;
+    const int ch = r.bottom - r.top;
+    if (cw <= 0 || ch <= 0) { EndPaint(w, &ps); return; }
 
-    SetBkMode(dc, TRANSPARENT);
-    HFONT font = CreateFontW(-px(14, dpi), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET,
-        0, 0, CLEARTYPE_QUALITY, 0, L"Microsoft YaHei UI");
-    auto old = SelectObject(dc, font);
-    wchar_t text[128];
-    summary(text, 128);
-    SetTextColor(dc, accent);
-    TextOutW(dc, px(11, dpi), px(10, dpi), gauge.guard ? L"Ⅱ" : L"●", 1);
-    if (mini) {
-        if (gauge.ready && !gauge.stale) swprintf_s(text, L"%.0f%%", std::min(gauge.five, gauge.week));
-        else wcscpy_s(text, L"Pacer");
-    }
-    SetTextColor(dc, RGB(244, 246, 251));
-    TextOutW(dc, px(32, dpi), px(10, dpi), text, lstrlenW(text));
-    if (!mini && (prefs & 3) != 0) {
-        swprintf_s(text, L"× %d", gauge.wait);
-        SetTextColor(dc, RGB(174, 191, 210));
-        TextOutW(dc, px(209, dpi), px(10, dpi), text, lstrlenW(text));
-    }
-    if (!mini && PacerAddEnabled()) {
-        SetTextColor(dc, accent);
-        TextOutW(dc, r.right - px(30, dpi), px(10, dpi), L"＋", 1);
-    }
-    if (!mini) {
-        SetTextColor(dc, RGB(174, 191, 210));
-        const wchar_t* chevron = expanded ? (expandedUp ? L"▾" : L"▴") : (expandedUp ? L"▴" : L"▾");
-        const int cx = PacerAddEnabled() ? r.right - px(52, dpi) : r.right - px(28, dpi);
-        TextOutW(dc, cx, px(10, dpi), chevron, 1);
-    }
-    if (!mini && (prefs & 3) == 2 && gauge.ready && !gauge.stale) {
-        struct tm a{}, b{};
-        if (!_localtime64_s(&a, &gauge.freset) && !_localtime64_s(&b, &gauge.wreset)) {
-            swprintf_s(text, L"%s    %02d:%02d     %02d/%02d  %02d:%02d",
-                lang ? L"Resets" : L"重置",
-                a.tm_hour, a.tm_min, b.tm_mon + 1, b.tm_mday, b.tm_hour, b.tm_min);
-            TextOutW(dc, px(32, dpi), px(36, dpi), text, lstrlenW(text));
+    HDC memDc = CreateCompatibleDC(screenDc);
+    HBITMAP memBmp = CreateCompatibleBitmap(screenDc, cw, ch);
+    auto oldBmp = SelectObject(memDc, memBmp);
+
+    const unsigned dpi = dpiFor(w);
+    const ThemePalette pal = paletteFor(theme);
+    const COLORREF bgColor = expanded ? pal.bgExpanded : pal.bg;
+    const COLORREF borderColor = dragSnapEdge != 0 ? pal.accent : pal.border;
+    const float borderW = (dragSnapEdge != 0 ? 2.0f : pal.borderWidth) * (static_cast<float>(dpi) / 96.0f);
+    const bool morph = idleMorphing;
+    const double blend = morph ? idleBlend : (idleMinimized ? 1.0 : 0.0);
+
+    if (gdipToken != 0) {
+        Gdiplus::Graphics g(memDc);
+        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        g.SetTextRenderingHint(Gdiplus::TextRenderingHintClearTypeGridFit);
+        g.Clear(gcol(bgColor));
+
+        const float minDim = static_cast<float>(std::min(cw, ch));
+        const float baseRad = static_cast<float>(px(barCornerRadiusLogical(), dpi));
+        const float rad = morph
+            ? static_cast<float>(std::min(baseRad, minDim * 0.5f) * (1.0 - blend) + (minDim * 0.5f) * blend)
+            : (idleMinimized ? minDim * 0.5f : baseRad);
+        Gdiplus::GraphicsPath card;
+        const float inset = std::max(0.5f, borderW * 0.5f);
+        addRoundedRect(card, inset, inset, static_cast<float>(cw) - borderW, static_cast<float>(ch) - borderW, rad);
+        Gdiplus::SolidBrush fill(gcol(bgColor));
+        Gdiplus::Pen stroke(gcol(borderColor), borderW);
+        g.FillPath(&fill, &card);
+        g.DrawPath(&stroke, &card);
+
+        const BYTE barAlpha = static_cast<BYTE>(std::llround(255.0 * (morph ? (1.0 - pacer_dock::softStep(blend / 0.55)) : (idleMinimized ? 0.0 : 1.0))));
+        const BYTE ringAlpha = static_cast<BYTE>(std::llround(255.0 * (morph ? pacer_dock::softStep((blend - 0.18) / 0.55) : (idleMinimized ? 1.0 : 0.0))));
+
+        // Full quota bar content (drawn at row height so it fades cleanly without squishing).
+        if (barAlpha > 2) {
+            const int rowH = px(42, dpi);
+            const float fRowH = static_cast<float>(rowH);
+            // Drag grip dots
+            Gdiplus::SolidBrush gripBrush(gcol(pal.muted, static_cast<BYTE>(barAlpha * 0.55f)));
+            const float dotR = static_cast<float>(px(2, dpi));
+            for (int j = -1; j <= 1; ++j) {
+                g.FillEllipse(&gripBrush, static_cast<float>(px(7, dpi)), fRowH * 0.5f - dotR * 0.5f + j * px(4, dpi), dotR, dotR);
+            }
+
+            // Mascot icon
+            const float mascotW = static_cast<float>(px(theme == 4 ? 38 : 22, dpi));
+            const float mascotH = static_cast<float>(px(20, dpi));
+            drawMascot(g, static_cast<float>(px(14, dpi)), (fRowH - mascotH) * 0.5f, mascotW, mascotH, theme, barAlpha);
+
+            const float textX = static_cast<float>(px(theme == 4 ? 58 : 42, dpi));
+            const int mode = prefs & 3;
+            const RECT plusRc = plusHitRect(r, dpi);
+            const float chevX = static_cast<float>(r.right - px(26, dpi));
+            const float rightLimit = (PacerAddEnabled() ? static_cast<float>(plusRc.left) : chevX - px(8, dpi));
+
+            Gdiplus::Font mainFont(L"Microsoft YaHei UI", static_cast<float>(px(13, dpi)), Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+            Gdiplus::Font smallFont(L"Microsoft YaHei UI", static_cast<float>(px(11, dpi)), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+            Gdiplus::StringFormat fmtLeft;
+            fmtLeft.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+            fmtLeft.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
+            fmtLeft.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
+            Gdiplus::StringFormat fmtCenter;
+            fmtCenter.SetAlignment(Gdiplus::StringAlignmentCenter);
+            fmtCenter.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+
+            if (!gauge.ready || gauge.stale) {
+                const wchar_t* label = gauge.stale ? (lang ? L"Stale quota" : L"额度已过期") : (lang ? L"Waiting" : L"等待连接");
+                Gdiplus::SolidBrush inkB(gcol(gauge.stale ? statusColor(0, false, true, pal) : pal.muted, barAlpha));
+                g.DrawString(label, -1, &mainFont, Gdiplus::RectF(textX, 0.0f, std::max(20.0f, rightLimit - textX), fRowH), &fmtLeft, &inkB);
+            } else {
+                const double fDisp = (prefs & 4) ? (100.0 - gauge.five) : gauge.five;
+                const double wDisp = (prefs & 4) ? (100.0 - gauge.week) : gauge.week;
+                wchar_t s5[24]{}, sW[24]{};
+                swprintf_s(s5, L"%.0f%%", fDisp);
+                swprintf_s(sW, L"%.0f%%", wDisp);
+                Gdiplus::SolidBrush mutedB(gcol(pal.muted, barAlpha));
+                Gdiplus::SolidBrush fiveB(gcol(pctColor(gauge.five, pal), barAlpha));
+                Gdiplus::SolidBrush weekB(gcol(pctColor(gauge.week, pal), barAlpha));
+                Gdiplus::RectF meas;
+                float cx = textX;
+                auto drawSeg = [&](const wchar_t* txt, Gdiplus::Brush& br, const Gdiplus::Font& f) {
+                    if (cx >= rightLimit) return;
+                    g.MeasureString(txt, -1, &f, Gdiplus::PointF(0, 0), &fmtLeft, &meas);
+                    g.DrawString(txt, -1, &f, Gdiplus::RectF(cx, 0.0f, std::max(4.0f, rightLimit - cx), fRowH), &fmtLeft, &br);
+                    cx += meas.Width - 2.0f;
+                };
+                drawSeg(L"5h ", mutedB, smallFont);
+                drawSeg(s5, fiveB, mainFont);
+                drawSeg(lang ? L"  ·  7d " : L"  ·  周 ", mutedB, smallFont);
+                drawSeg(sW, weekB, mainFont);
+                if (mode > 0 && cx + px(28, dpi) < rightLimit) {
+                    wchar_t qBuf[32]{};
+                    if (expanded && cw >= px(380, dpi)) {
+                        swprintf_s(qBuf, lang ? L"  │  %d queued" : L"  │  待发 %d", gauge.wait);
+                    } else {
+                        swprintf_s(qBuf, L"  ·  ×%d", gauge.wait);
+                    }
+                    Gdiplus::SolidBrush waitB(gcol(gauge.wait > 0 ? pal.ink : pal.muted, barAlpha));
+                    drawSeg(qBuf, waitB, smallFont);
+                }
+                if (gauge.attention || gauge.guard) {
+                    const wchar_t* badge = gauge.attention ? L" !" : L" Ⅱ";
+                    Gdiplus::SolidBrush stB(gcol(statusColor(std::min(gauge.five, gauge.week), gauge.guard != 0, gauge.attention != 0, pal), barAlpha));
+                    drawSeg(badge, stB, smallFont);
+                }
+            }
+
+            // Right action divider
+            const float divX = PacerAddEnabled() ? static_cast<float>(plusRc.left - px(2, dpi)) : chevX - px(4, dpi);
+            Gdiplus::Pen divPen(gcol(pal.border, static_cast<BYTE>(barAlpha * 0.85f)), 1.0f);
+            g.DrawLine(&divPen, divX, static_cast<float>(px(11, dpi)), divX, fRowH - static_cast<float>(px(11, dpi)));
+
+            // + button
+            if (PacerAddEnabled()) {
+                Gdiplus::SolidBrush plusB(gcol(pal.accent, barAlpha));
+                Gdiplus::Font plusFont(L"Microsoft YaHei UI", static_cast<float>(px(16, dpi)), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+                g.DrawString(L"＋", -1, &plusFont,
+                    Gdiplus::RectF(static_cast<float>(plusRc.left), 0.0f,
+                        static_cast<float>(plusRc.right - plusRc.left), fRowH),
+                    &fmtCenter, &plusB);
+            }
+
+            // Dropdown chevron
+            Gdiplus::SolidBrush chevB(gcol(pal.muted, barAlpha));
+            const wchar_t* chevron = expanded ? (expandedUp ? L"▾" : L"▴") : (expandedUp ? L"▴" : L"▾");
+            g.DrawString(chevron, -1, &smallFont,
+                Gdiplus::RectF(static_cast<float>(r.right - px(30, dpi)), 0.0f, static_cast<float>(px(24, dpi)), fRowH),
+                &fmtCenter, &chevB);
+
+            // Detailed mode row 2: reset countdown
+            if (mode == 2 && gauge.ready && !gauge.stale && ch >= px(58, dpi)) {
+                wchar_t detailText[128]{};
+                resetCountdownLine(detailText, 128);
+                Gdiplus::SolidBrush detB(gcol(pal.muted, barAlpha));
+                g.DrawString(detailText, -1, &smallFont,
+                    Gdiplus::RectF(static_cast<float>(px(16, dpi)), fRowH - static_cast<float>(px(4, dpi)),
+                        static_cast<float>(cw - px(32, dpi)), static_cast<float>(px(22, dpi))),
+                    &fmtCenter, &detB);
+            }
         }
+
+        // Circular dual-ring capsule content (outer = 5h, inner = weekly, center = pending count).
+        if (ringAlpha > 2) {
+            const float d = static_cast<float>(std::min(cw, ch));
+            const float scale = d / static_cast<float>(px(idleDiameterLogical, dpi));
+            const float cx = cw * 0.5f;
+            const float cy = ch * 0.5f;
+            drawMiniRing(g, cx, cy, static_cast<float>(px(22, dpi)) * scale,
+                std::max(1.5f, static_cast<float>(px(3, dpi)) * scale), gauge.five, true, ringAlpha, pal);
+            drawMiniRing(g, cx, cy, static_cast<float>(px(16, dpi)) * scale,
+                std::max(1.5f, static_cast<float>(px(3, dpi)) * scale * 0.85f), gauge.week, false, ringAlpha, pal);
+            wchar_t cnt[16]{};
+            if (gauge.stale) wcscpy_s(cnt, L"–");
+            else swprintf_s(cnt, L"%d", std::max(0, gauge.wait));
+            Gdiplus::Font cntFont(L"Consolas", std::max(8.0f, static_cast<float>(px(14, dpi)) * scale),
+                Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+            Gdiplus::SolidBrush cntB(gcol(pal.ink, ringAlpha));
+            Gdiplus::StringFormat fmtCenter;
+            fmtCenter.SetAlignment(Gdiplus::StringAlignmentCenter);
+            fmtCenter.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+            g.DrawString(cnt, -1, &cntFont, Gdiplus::RectF(0.0f, 0.0f, static_cast<float>(cw), static_cast<float>(ch)), &fmtCenter, &cntB);
+        }
+    } else {
+        HBRUSH bg = CreateSolidBrush(bgColor);
+        FillRect(memDc, &r, bg);
+        DeleteObject(bg);
     }
-    SelectObject(dc, old);
-    DeleteObject(font);
+
+    BitBlt(screenDc, 0, 0, cw, ch, memDc, 0, 0, SRCCOPY);
+    SelectObject(memDc, oldBmp);
+    DeleteObject(memBmp);
+    DeleteDC(memDc);
     EndPaint(w, &ps);
 }
 
@@ -643,7 +1425,12 @@ static void finishDrag(bool commit) {
     if (GetCapture() == bar) ReleaseCapture();
     if (hadSnap && bar) InvalidateRect(bar, nullptr, FALSE);
     if (!moved) {
-        if (commit && navigate) navigate(expanded ? 7 : 0);
+        if (commit && navigate) {
+            if (idleMinimized) {
+                setIdleMinimized(false, true);
+            }
+            navigate(expanded ? 7 : 0);
+        }
         return;
     }
     Rect dropped = windowRect(bar);
@@ -673,7 +1460,7 @@ static void finishDrag(bool commit) {
 }
 
 extern "C" void PacerCapsuleSet(int value) {
-    const Rect before = bar ? windowRect(bar) : Rect{};
+    const Rect before = bar ? ((idleMinimized || idleMorphing) && !restingBarRect.empty() ? restingBarRect : windowRect(bar)) : Rect{};
     const bool detach = (value & 64) != 0;
     const bool reattach = !detach && anchor.edge == 0;
     prefs = value;
@@ -695,9 +1482,9 @@ extern "C" void PacerCapsuleSet(int value) {
     }
     if (persist) saveDockState();
     if (!bar) return;
-    mini = false;
-    SetTimer(bar, timerAutoMini, 8000, nullptr);
+    configureIdleTimer();
     layout();
+    InvalidateRect(bar, nullptr, FALSE);
 }
 
 extern "C" void PacerSetHostPid(int pid) {
@@ -706,6 +1493,7 @@ extern "C" void PacerSetHostPid(int pid) {
 }
 
 static void menu() {
+    ++idleMenuDepth;
     HMENU m = CreatePopupMenu();
     AppendMenuW(m, MF_STRING, 10, lang ? L"Open Codex Pacer" : L"打开 Codex Pacer");
     AppendMenuW(m, MF_STRING | (PacerAddEnabled() ? 0 : MF_GRAYED), 1,
@@ -716,16 +1504,55 @@ static void menu() {
     AppendMenuW(m, MF_STRING | (prefs & 16 ? 0 : MF_CHECKED), 3,
         lang ? L"Floating bar" : L"显示浮窗");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+
+    HMENU langMenu = CreatePopupMenu();
+    AppendMenuW(langMenu, MF_STRING | (lang == 0 ? MF_CHECKED : 0), 200, L"中文");
+    AppendMenuW(langMenu, MF_STRING | (lang == 1 ? MF_CHECKED : 0), 201, L"English");
+    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(langMenu), lang ? L"Language" : L"语言");
+
+    HMENU themeMenu = CreatePopupMenu();
+    const wchar_t* themeNamesZh[6] = {
+        L"像素小怪兽", L"暖白小机器人", L"探头黑猫", L"1-Bit 像素鸭", L"终端颜文字", L"深空小幽灵"
+    };
+    const wchar_t* themeNamesEn[6] = {
+        L"Pixel Monster", L"Paper Bot", L"Sage Cat", L"1-Bit Duck", L"Kaomoji CLI", L"Cobalt Ghost"
+    };
+    for (int i = 0; i < 6; ++i) {
+        AppendMenuW(themeMenu, MF_STRING | (theme == i ? MF_CHECKED : 0),
+            300 + i, lang ? themeNamesEn[i] : themeNamesZh[i]);
+    }
+    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(themeMenu), lang ? L"Theme" : L"主题");
+
+    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_STRING, 4, lang ? L"Quit" : L"退出");
     POINT p;
     GetCursorPos(&p);
     SetForegroundWindow(bar);
-    int id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, bar, nullptr);
-    DestroyMenu(m);
+    const int id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, bar, nullptr);
+    DestroyMenu(m); // destroys attached submenus too
     PostMessageW(bar, WM_NULL, 0, 0);
-    if (id == 3) { PacerCapsuleSet(prefs ^ 16); navigate(9); }
-    else if (id == 64) { PacerCapsuleSet(prefs ^ 64); navigate(9); }
-    else if (id) navigate(id == 10 ? 0 : id);
+    if (idleMenuDepth > 0) --idleMenuDepth;
+
+    if (id == 3) { PacerCapsuleSet(prefs ^ 16); if (navigate) navigate(9); }
+    else if (id == 64) { PacerCapsuleSet(prefs ^ 64); if (navigate) navigate(9); }
+    else if (id == 200 || id == 201) {
+        lang = id - 200;
+        if (persist) put(settings, L"Lang", static_cast<DWORD>(lang));
+        InvalidateRect(bar, nullptr, FALSE);
+        if (navigate) navigate(9);
+    } else if (id >= 300 && id <= 305) {
+        theme = id - 300;
+        if (persist) put(settings, L"Theme", static_cast<DWORD>(theme));
+        applyPanelDwmTheme();
+        if (bar && !idleMinimized && !idleMorphing) {
+            const Rect br = windowRect(bar);
+            updateBarRegion(br.width(), br.height(), px(barCornerRadiusLogical() * 2), false);
+        }
+        InvalidateRect(bar, nullptr, FALSE);
+        if (navigate) navigate(9);
+    } else if (id && navigate) {
+        navigate(id == 10 ? 0 : id);
+    }
 }
 
 static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
@@ -768,13 +1595,21 @@ static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     case trayClick:
-        if (lp == WM_LBUTTONUP) navigate(0);
+        if (lp == WM_LBUTTONUP && navigate) navigate(0);
         if (lp == WM_RBUTTONUP) menu();
         return 0;
     case WM_RBUTTONUP:
         menu();
         return 0;
+    case WM_MOUSELEAVE:
+        trackingMouse = false;
+        checkIdlePointer();
+        return 0;
     case WM_MOUSEMOVE:
+        if (!trackingMouse && !testing) {
+            TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, w, 0};
+            trackingMouse = TrackMouseEvent(&tme) != FALSE;
+        }
         if (dragging) {
             POINT p{};
             GetCursorPos(&p);
@@ -813,30 +1648,39 @@ static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             if (dragSnapEdge != prevSnap) InvalidateRect(w, nullptr, FALSE);
             return 0;
         }
-        if (mini) { mini = false; layout(); }
-        SetTimer(w, timerAutoMini, 8000, nullptr);
+        if (idleMinimized && (prefs & 128)) {
+            setIdleMinimized(false, true);
+        }
         return 0;
     case WM_TIMER:
         if (wp == timerHostPoll) {
             refreshHostState();
             return 0;
         }
-        if (wp == timerAutoMini && !dragging && !expanded) {
-            POINT p;
-            GetCursorPos(&p);
-            if ((prefs & 128) && WindowFromPoint(p) != w && !gauge.attention) {
-                mini = true;
-                layout();
-                KillTimer(w, timerAutoMini);
-            }
+        if (wp == timerIdleMorph) {
+            applyMorphFrame(GetTickCount64());
+            return 0;
+        }
+        if (wp == timerIdlePoll) {
+            checkIdlePointer();
+            return 0;
         }
         return 0;
     case WM_LBUTTONDOWN: {
         RECT r;
         GetClientRect(w, &r);
-        if (!mini && GET_X_LPARAM(lp) > r.right - px(42) && PacerAddEnabled()) {
-            navigate(1);
-            return 0;
+        const unsigned dpi = dpiFor(w);
+        if (!idleMinimized && !idleMorphing && PacerAddEnabled()) {
+            const RECT pr = plusHitRect(r, dpi);
+            const int mx = GET_X_LPARAM(lp);
+            const int my = GET_Y_LPARAM(lp);
+            if (mx >= pr.left && mx <= pr.right && my >= pr.top && my <= pr.bottom) {
+                if (navigate) navigate(1);
+                return 0;
+            }
+        }
+        if (idleMinimized || idleMorphing) {
+            setIdleMinimized(false, false);
         }
         GetCursorPos(&dragDownScreen);
         dragStartRect = windowRect(w);
@@ -860,11 +1704,17 @@ static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         }
         break;
     case WM_CLOSE:
-        navigate(4);
+        if (navigate) navigate(4);
         return 0;
     case WM_DESTROY:
         unhookHostEvents();
+        stopIdleMorph();
+        if (bar) KillTimer(bar, timerIdlePoll);
         if (trayAdded) Shell_NotifyIconW(NIM_DELETE, &tray);
+        if (gdipToken != 0) {
+            Gdiplus::GdiplusShutdown(gdipToken);
+            gdipToken = 0;
+        }
         return 0;
     }
     return DefWindowProcW(w, msg, wp, lp);
@@ -877,6 +1727,10 @@ extern "C" void PacerStartCapsule(void* window, int fixture, int save, int test,
     testing = test != 0;
     persist = save != 0;
     settings = fixture ? L"Software\\Codex Pacer\\Demo" : appKey;
+    if (gdipToken == 0) {
+        Gdiplus::GdiplusStartupInput input;
+        Gdiplus::GdiplusStartup(&gdipToken, &input, nullptr);
+    }
     if (persist) {
         prefs = get(settings, L"Prefs", 9) & 255;
         theme = get(settings, L"Theme", 0) % 6;
@@ -886,6 +1740,8 @@ extern "C" void PacerStartCapsule(void* window, int fixture, int save, int test,
         anchor = Anchor{(prefs & 64) ? 0 : 1, 0.5, 0, 0};
         pendingDockRebase = false;
         hasDetachedPos = false;
+        customWidth = 430;
+        customHeight = 560;
     }
     WNDCLASSW wc{};
     wc.lpfnWndProc = proc;
@@ -916,7 +1772,7 @@ extern "C" void PacerStartCapsule(void* window, int fixture, int save, int test,
         if ((UINT_PTR)tray.hIcon <= 1) tray.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
         wcscpy_s(tray.szTip, L"Codex Pacer");
         trayAdded = !!Shell_NotifyIconW(NIM_ADD, &tray);
-        SetTimer(bar, timerAutoMini, 8000, nullptr);
+        configureIdleTimer();
         const int initialHost = static_cast<int>(InterlockedCompareExchange(&pendingHostPid, 0, 0));
         if (initialHost > 0 && !fixtureMode) applyHostPid(initialHost);
     }
@@ -934,8 +1790,8 @@ extern "C" int PacerCapsuleTheme() { return theme; }
 extern "C" void PacerPreparePresent() {
     if (testing || !bar || !panel) return;
     if (hostPid > 0 && !fixtureMode) readHostFrame();
+    if (idleMinimized || idleMorphing) setIdleMinimized(false, false);
     expanded = true;
-    mini = false;
     dropdownFocus.hostActive = hostPid > 0 && foregroundPid() == static_cast<DWORD>(hostPid);
     layout();
 }
@@ -943,6 +1799,7 @@ extern "C" void PacerAfterCollapse() {
     if (testing || !bar) return;
     expanded = false;
     layout();
+    configureIdleTimer();
 }
 extern "C" void PacerSyncOrder() {
     if (testing || !bar) return;
@@ -951,15 +1808,19 @@ extern "C" void PacerSyncOrder() {
     syncOrder(wantVisible);
 }
 extern "C" void PacerCapsuleSetTheme(int t) {
-    theme = t;
-    if (persist) put(settings, L"Theme", t);
+    theme = std::max(0, std::min(5, t));
+    if (persist) put(settings, L"Theme", static_cast<DWORD>(theme));
     applyPanelDwmTheme();
+    if (bar && !idleMinimized && !idleMorphing) {
+        const Rect br = windowRect(bar);
+        updateBarRegion(br.width(), br.height(), px(barCornerRadiusLogical() * 2), false);
+    }
     if (bar) InvalidateRect(bar, nullptr, FALSE);
 }
 extern "C" int PacerCapsuleLang() { return lang; }
 extern "C" void PacerCapsuleSetLang(int l) {
-    lang = l;
-    if (persist) put(settings, L"Lang", l);
+    lang = l == 1 ? 1 : 0;
+    if (persist) put(settings, L"Lang", static_cast<DWORD>(lang));
     if (bar) InvalidateRect(bar, nullptr, FALSE);
 }
 extern "C" void PacerSetEditing(int v) {
@@ -975,7 +1836,8 @@ extern "C" int PacerCheckClickAdd() {
     if (!testing || !bar || !PacerAddEnabled()) return 0;
     RECT r;
     if (!GetClientRect(bar, &r)) return 0;
-    SendMessageW(bar, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(r.right - px(24), px(18)));
+    const RECT pr = plusHitRect(r, dpiFor(bar));
+    SendMessageW(bar, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM((pr.left + pr.right) / 2, (pr.top + pr.bottom) / 2));
     return 1;
 }
 extern "C" void PacerStartClock(void (*callback)()) { clockChanged = callback; }

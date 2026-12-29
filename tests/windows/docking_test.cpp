@@ -268,6 +268,34 @@ static void test_dropdown_focus() {
     }
 }
 
+static void test_idle_ring_and_morph_helpers() {
+    const Rect screen{0, 0, 1920, 1040};
+    const Rect bar{400, 100, 710, 142};
+
+    const Rect ringDown = miniFrameForBar(bar, screen, 54, false);
+    assert(ringDown.same(Rect{400, 100, 454, 154}));
+
+    const Rect ringUp = miniFrameForBar(bar, screen, 54, true);
+    assert(ringUp.same(Rect{400, 88, 454, 142}));
+
+    const Rect topBar{400, 0, 710, 42};
+    const Rect clampedUp = miniFrameForBar(topBar, screen, 54, true);
+    assert(clampedUp.top == 0 && clampedUp.bottom == 54);
+
+    assert(softStep(0.0) == 0.0);
+    assert(softStep(1.0) == 1.0);
+    assert(std::abs(softStep(0.5) - 0.5) < 1e-9);
+    assert(mixRect(bar, ringDown, 0.0).same(bar));
+    assert(mixRect(bar, ringDown, 1.0).same(ringDown));
+
+    assert(clampCustomWidth(0) == 430);
+    assert(clampCustomWidth(200) == 360);
+    assert(clampCustomWidth(1400) == 960);
+    assert(clampCustomHeight(0) == 560);
+    assert(clampCustomHeight(100) == 340);
+    assert(clampCustomHeight(2000) == 1200);
+}
+
 int main() {
     test_dropdown_focus();
     test_docked_and_anchor_roundtrip();
@@ -277,6 +305,7 @@ int main() {
     test_z_order_decisions();
     test_detach_and_reattach_preserves_position();
     test_expanded_dropdown_layout();
+    test_idle_ring_and_morph_helpers();
     std::printf("windows docking tests passed\n");
     return 0;
 }

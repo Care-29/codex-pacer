@@ -380,4 +380,35 @@ inline ExpandedLayout computeExpandedLayout(
     return out;
 }
 
+inline double softStep(double p) {
+    const double t = unit(p);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+inline Rect mixRect(Rect a, Rect b, double t) {
+    const int l = a.left + static_cast<int>(std::llround((b.left - a.left) * t));
+    const int tp = a.top + static_cast<int>(std::llround((b.top - a.top) * t));
+    const int r = a.right + static_cast<int>(std::llround((b.right - a.right) * t));
+    const int bt = a.bottom + static_cast<int>(std::llround((b.bottom - a.bottom) * t));
+    return Rect{l, tp, r, bt};
+}
+
+// Compute the circular dual-ring idle capsule rect anchored to the resting bar.
+inline Rect miniFrameForBar(Rect bar, Rect screenWork, int diameter, bool alignBottom) {
+    const int d = std::max(1, diameter);
+    const int top = alignBottom ? (bar.bottom - d) : bar.top;
+    const Rect circle{bar.left, top, bar.left + d, top + d};
+    return constrainRect(circle, screenWork);
+}
+
+inline int clampCustomWidth(int logicalW) {
+    if (logicalW <= 0) return 430;
+    return std::max(360, std::min(960, logicalW));
+}
+
+inline int clampCustomHeight(int logicalH) {
+    if (logicalH <= 0) return 560;
+    return std::max(340, std::min(1200, logicalH));
+}
+
 } // namespace pacer_dock

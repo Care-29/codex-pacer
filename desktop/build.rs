@@ -29,7 +29,7 @@ fn main() {
             .flag_if_supported("/utf-8")
             .compile("pacer_windows");
         for lib in [
-            "user32", "shell32", "gdi32", "advapi32", "kernel32", "dwmapi",
+            "user32", "shell32", "gdi32", "gdiplus", "comctl32", "advapi32", "kernel32", "dwmapi",
         ] {
             println!("cargo:rustc-link-lib={lib}");
         }
