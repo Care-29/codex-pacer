@@ -43,7 +43,7 @@ class WindowsProbeTests(unittest.TestCase):
         self.calls.append((method, params))
         return {"initialize": dict(codexHome=str(self.home)),
                 "account/read": self.login, "account/rateLimits/read": self.limits,
-                "thread/list": dict(data=[self.thread])}[method]
+                "thread/list": dict(data=[self.thread]), "thread/queue/list": dict(data=[])}[method]
 
     def invoke(self, hosts=None):
         output = io.StringIO()
@@ -63,6 +63,7 @@ class WindowsProbeTests(unittest.TestCase):
         self.assertTrue(self.invoke()["ok"])
         self.assertEqual(self.calls[3][1]["includedThreadIds"], ["fixture"])
         self.assertTrue(self.calls[3][1]["currentAccountOnly"])
+        self.assertEqual(self.calls[4], ("thread/queue/list", {"threadId": "fixture", "limit": 1}))
 
     def test_no_gui(self):
         self.assertEqual(self.invoke([ValueError()])["stage"], "store_gui_and_child")
@@ -80,6 +81,7 @@ class WindowsProbeTests(unittest.TestCase):
     def test_wrong_target(self):
         self.thread["id"] = "other"
         self.assertEqual(self.invoke()["stage"], "thread_metadata")
+        self.assertNotIn("thread/queue/list", [m for m, _ in self.calls])
 
     def test_gui_changed(self):
         self.assertEqual(self.invoke([self.host, self.host, dict(self.host, pid=2)])["stage"], "recheck")
@@ -103,3 +105,18 @@ class WindowsProbeTests(unittest.TestCase):
                 self.assertIn(b'"initialized"', child.stdin.getvalue())
                 with self.assertRaises(ValueError):
                     rpc.call("account/read", {})
+
+    def test_verbatim_drive_prefix_requires_same_directory(self):
+        indexed = r"\\?\C:\fixture"
+        plain = r"C:\fixture"
+        with patch.object(probe.os.path, "isdir", return_value=True), \
+             patch.object(probe.os.path, "samefile", return_value=True) as same:
+            self.assertTrue(probe.same_directory(indexed, plain))
+            same.assert_called_once_with(indexed, plain)
+            self.assertFalse(probe.same_directory(indexed, r"C:\Fixture"))
+            self.assertFalse(probe.same_directory(indexed, r"D:\fixture"))
+            self.assertFalse(probe.same_directory(r"\\?\UNC\host\share", r"\\host\share"))
+            same.return_value = False
+            self.assertFalse(probe.same_directory(indexed, plain))
+            same.side_effect = FileNotFoundError()
+            self.assertFalse(probe.same_directory(indexed, plain))

@@ -21,20 +21,25 @@ $ErrorActionPreference = 'Stop'
 $pkg = @(Get-AppxPackage -Name OpenAI.Codex)
 if ($pkg.Count -ne 1 -or $pkg[0].SignatureKind -ne 'Store') { exit 1 }
 $root = $pkg[0].InstallLocation + '\'
-$rows = @(Get-CimInstance Win32_Process -Filter "Name='Codex.exe'")
+$rows = @(Get-CimInstance Win32_Process -Filter "Name='Codex.exe' OR Name='ChatGPT.exe'")
 $gui = @($rows | Where-Object {
     $_.ExecutablePath -and $_.ExecutablePath.StartsWith($root,[StringComparison]::OrdinalIgnoreCase) -and
     $_.CommandLine -and $_.CommandLine -notmatch '\s--type=' -and
-    $_.ExecutablePath -notmatch '\\resources\\'
+    $_.ExecutablePath.Substring($root.Length) -in @('app\ChatGPT.exe','app\Codex.exe')
 })
 if ($gui.Count -ne 1) { exit 2 }
 $cli = Join-Path (Split-Path $gui[0].ExecutablePath) 'resources\codex.exe'
+$parents = @($gui[0].ProcessId)
+$parents += @($rows | Where-Object {
+    $_.ParentProcessId -eq $gui[0].ProcessId -and $_.ExecutablePath -eq $gui[0].ExecutablePath -and
+    $_.CommandLine -match '\s--type=utility(\s|$)'
+} | Select-Object -ExpandProperty ProcessId)
 $child = @($rows | Where-Object {
-    $_.ParentProcessId -eq $gui[0].ProcessId -and $_.ExecutablePath -eq $cli -and
+    $_.ParentProcessId -in $parents -and $_.ExecutablePath -eq $cli -and
     $_.CommandLine -match '\sapp-server(\s|$)'
 })
 if ($child.Count -ne 1) { exit 3 }
-@{pid=$gui[0].ProcessId; cli=$cli; version=$pkg[0].Version.ToString()} | ConvertTo-Json -Compress
+@{pid=$gui[0].ProcessId; serverPid=$child[0].ProcessId; cli=$cli; version=$pkg[0].Version.ToString()} | ConvertTo-Json -Compress
 """
 
 
@@ -89,7 +94,8 @@ def sample(home, identity):
 
 
 class Rpc:
-    methods = {"initialize", "account/read", "account/rateLimits/read", "thread/list"}
+    methods = {"initialize", "account/read", "account/rateLimits/read", "thread/list",
+               "thread/queue/list"}
 
     def __init__(self, cli):
         self.process = subprocess.Popen([cli, "app-server", "--listen", "stdio://"],
@@ -152,6 +158,24 @@ def check_account(call, identity):
                 type(i["resetsAt"]) is int and 10**9 <= i["resetsAt"] < 10**10 for i in items))
 
 
+def same_directory(indexed, reported):
+    if not isinstance(reported, str):
+        return False
+    if indexed == reported:
+        return True
+    # Windows SQLite can retain the verbatim drive prefix omitted by thread/list.
+    # Do not canonicalize unrelated aliases, UNC paths or case changes.
+    prefix = "\\\\?\\"
+    plain = indexed.removeprefix(prefix)
+    if (not re.match(r"^[a-zA-Z]:\\", plain) or
+            plain != reported.removeprefix(prefix)):
+        return False
+    try:
+        return os.path.isdir(plain) and os.path.samefile(indexed, reported)
+    except OSError:
+        return False
+
+
 def run(report):
     report["stage"] = "windows"
     require(sys.platform == "win32")
@@ -181,7 +205,11 @@ def run(report):
             require(desktop() == host and owner(home) == identity)
             data = rpc.call("thread/list", dict(currentAccountOnly=True, includedThreadIds=[tid],
                             archived=False, sourceKinds=["vscode"], useStateDbOnly=True, limit=1))["data"]
-            require(len(data) == 1 and data[0]["id"] == tid and data[0]["cwd"] == cwd)
+            require(len(data) == 1 and data[0]["id"] == tid and same_directory(cwd, data[0]["cwd"]))
+            report["stage"] = "queue_read"
+            queue_result = rpc.call("thread/queue/list", {"threadId": tid, "limit": 1})
+            require(isinstance(queue_result["data"], list))
+            del queue_result
         report["stage"] = "recheck"
         check_account(rpc.call, identity)
         require(desktop() == host and owner(home) == identity and sample(home, identity) == row)
