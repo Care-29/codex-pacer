@@ -8,6 +8,7 @@ extern "C" {
     fn PacerIdleEnabled(fixture: i32) -> i32;
     fn PacerSaveIdle(fixture: i32, on: i32);
     fn PacerConfirmQuit() -> i32;
+    #[cfg(target_os = "macos")]
     fn PacerInstallQuit(f: extern "C" fn() -> i32);
 }
 #[derive(Default)]
@@ -43,6 +44,7 @@ extern "C" fn changed() {
         let _ = a.emit("pacer-clock-changed", ());
     }
 }
+#[cfg(target_os = "macos")]
 extern "C" fn native_quit() -> i32 {
     let Some(a) = APP.get() else { return 1 };
     let pending = a
@@ -55,6 +57,7 @@ pub fn observe(a: tauri::AppHandle) {
     if APP.set(a).is_ok() {
         unsafe {
             PacerStartClock(changed);
+            #[cfg(target_os = "macos")]
             PacerInstallQuit(native_quit);
         }
     }

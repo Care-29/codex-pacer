@@ -20,5 +20,16 @@ fn main() {
         println!("cargo:rustc-link-lib=framework=AppKit");
         println!("cargo:rustc-link-lib=framework=QuartzCore");
     }
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        println!("cargo:rerun-if-changed=native/windows/panel.cpp");
+        cc::Build::new()
+            .cpp(true)
+            .file("native/windows/panel.cpp")
+            .flag_if_supported("/utf-8")
+            .compile("pacer_windows");
+        for lib in ["user32", "shell32", "gdi32", "advapi32", "kernel32"] {
+            println!("cargo:rustc-link-lib={lib}");
+        }
+    }
     tauri_build::build()
 }

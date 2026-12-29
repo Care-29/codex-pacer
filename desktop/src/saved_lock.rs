@@ -1,5 +1,6 @@
 //! Keep a single actor per persistent private or demo
 //! demo workspace, including across two "open -n" processes.
+#[cfg(unix)]
 use std::{
     fs::{self, DirBuilder, File, OpenOptions},
     io,
@@ -9,6 +10,7 @@ use std::{
     },
     path::Path,
 };
+#[cfg(unix)]
 pub fn acquire(dir: &Path) -> io::Result<File> {
     // Acquire the actor lock before opening SQLite or applying migrations.
     if !dir.exists() {
@@ -38,6 +40,27 @@ pub fn acquire(dir: &Path) -> io::Result<File> {
         return Err(io::Error::other("Pacer workspace is already running"));
     }
     Ok(f)
+}
+#[cfg(windows)]
+pub fn acquire(dir: &std::path::Path) -> std::io::Result<std::fs::File> {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
+    };
+    std::fs::create_dir_all(dir)?;
+    if std::fs::symlink_metadata(dir)?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(std::io::Error::other("unsafe workspace directory"));
+    }
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .share_mode(0)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(dir.join("worker.lock"))?;
+    crate::windows::check_file(&file)?;
+    Ok(file)
 }
 #[cfg(test)]
 mod tests {

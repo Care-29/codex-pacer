@@ -43,6 +43,11 @@ pub fn minute(n: i64) -> Option<usize> {
     let mut tm = std::mem::MaybeUninit::<libc::tm>::uninit();
     // localtime_r fills our caller-owned storage. Monday 00:00 is zero.
     let tm = unsafe {
+        #[cfg(windows)]
+        if libc::localtime_s(tm.as_mut_ptr(), &n) != 0 {
+            return None;
+        }
+        #[cfg(unix)]
         if libc::localtime_r(&n, tm.as_mut_ptr()).is_null() {
             return None;
         }

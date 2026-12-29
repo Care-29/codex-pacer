@@ -7,16 +7,18 @@ use codex_pacer_core::{
 use serde_json::{json, Value};
 use std::{
     io::{BufRead, BufReader, Read, Write},
-    process::{Command, Stdio},
+    process::Stdio,
     sync::Mutex,
     time::{Duration, Instant},
 };
 use tauri::{Manager, State};
 
 type Result<T> = std::result::Result<T, &'static str>;
+#[cfg(target_os = "macos")]
 const CLI: &str =
     "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex";
 static READING: Mutex<()> = Mutex::new(());
+#[cfg(target_os = "macos")]
 extern "C" {
     fn PacerExistingCodexPID() -> i32;
 }
@@ -151,11 +153,19 @@ pub fn connected<T>(
             return msg.get("result").cloned().ok_or("read_failed");
         }
     };
-    call(
+    let _init = call(
         1,
         "initialize",
         json!({"clientInfo":{"name":"codex_pacer","title":"Codex Pacer","version":"0.1.0"},"capabilities":{"experimentalApi":true}}),
     )?;
+    #[cfg(all(windows, not(test)))]
+    if _init["codexHome"]
+        .as_str()
+        .and_then(|s| std::fs::canonicalize(s).ok())
+        != Some(crate::windows::home()?.canonicalize().map_err(|_| "home")?)
+    {
+        return Err("desktop_changed");
+    }
     work(&mut call)
 }
 fn exchange(input: &mut impl Write, output: impl Read) -> Result<Diagnostic> {
@@ -174,7 +184,14 @@ fn exchange(input: &mut impl Write, output: impl Read) -> Result<Diagnostic> {
 }
 
 pub fn desktop_pid() -> i32 {
-    unsafe { PacerExistingCodexPID() }
+    #[cfg(target_os = "macos")]
+    unsafe {
+        PacerExistingCodexPID()
+    }
+    #[cfg(windows)]
+    {
+        crate::windows::pid()
+    }
 }
 pub fn server<T: Send + 'static>(
     work: impl FnOnce(std::process::ChildStdin, std::process::ChildStdout) -> Result<T> + Send + 'static,
@@ -189,13 +206,18 @@ pub fn server_checked<T: Send + 'static>(
     check: impl Fn() -> Result<()>,
 ) -> Result<T> {
     let _guard = READING.try_lock().map_err(|_| "in_progress")?;
-    let pid = unsafe { PacerExistingCodexPID() };
+    let pid = desktop_pid();
     if pid <= 0 {
         return Err("desktop_unavailable");
     }
-    let mut child = Command::new(CLI)
+    #[cfg(target_os = "macos")]
+    let mut command = std::process::Command::new(CLI);
+    #[cfg(target_os = "macos")]
+    command.current_dir("/");
+    #[cfg(windows)]
+    let mut command = crate::windows::server_command(pid)?;
+    let mut child = command
         .args(["app-server", "--listen", "stdio://"])
-        .current_dir("/")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -218,7 +240,7 @@ pub fn server_checked<T: Send + 'static>(
         }
         std::thread::sleep(Duration::from_millis(25));
     }
-    if unsafe { PacerExistingCodexPID() } != pid {
+    if desktop_pid() != pid {
         return Err("desktop_changed");
     }
     result

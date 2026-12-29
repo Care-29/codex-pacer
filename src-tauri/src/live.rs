@@ -190,7 +190,6 @@ mod tests {
         assert!(r.desktop_queue_accepted(&again).unwrap());
     }
 
-    #[cfg(unix)]
     #[test]
     fn consent_survives_restart_without_a_pending_task() {
         let tmp = tempfile::tempdir().unwrap();

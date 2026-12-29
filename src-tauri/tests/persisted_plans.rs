@@ -118,14 +118,17 @@ fn switch_exit_and_stale_versions_preserve_other_partition() {
 #[test]
 fn migration_of_v1_preserves_drafts_and_never_invents_due_dates() {
     use std::fs;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     use tempfile::tempdir;
     let temp = tempdir().unwrap();
     let path = temp.path().join("private");
     fs::create_dir(&path).unwrap();
+    #[cfg(unix)]
     fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
     let file = path.join("tasks.sqlite3");
     let db = rusqlite::Connection::open(&file).unwrap();
+    #[cfg(unix)]
     fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
     db.execute_batch(include_str!("../sql/0001_tasks.sql"))
         .unwrap();
