@@ -46,6 +46,8 @@ extern "C" {
     #[cfg(windows)]
     fn PacerPreparePresent();
     #[cfg(windows)]
+    fn PacerBeginCollapse() -> i32;
+    #[cfg(windows)]
     fn PacerAfterCollapse();
     #[cfg(windows)]
     fn PacerSyncOrder();
@@ -80,7 +82,7 @@ pub fn present(app: &tauri::AppHandle) {
     #[cfg(target_os = "macos")]
     let _ = app.run_on_main_thread(|| unsafe { PacerPresentMain() });
 }
-pub fn collapse(app: &tauri::AppHandle) {
+fn hide_now(app: &tauri::AppHandle) {
     #[cfg(windows)]
     if let Some(window) = app.get_webview_window("main") {
         if unsafe { PacerCanHide() } != 0 {
@@ -90,6 +92,15 @@ pub fn collapse(app: &tauri::AppHandle) {
         }
         unsafe { PacerAfterCollapse() };
     }
+}
+pub fn collapse(app: &tauri::AppHandle) {
+    #[cfg(windows)]
+    if app.get_webview_window("main").is_some() {
+        if unsafe { PacerBeginCollapse() } != 0 {
+            return;
+        }
+        hide_now(app);
+    }
     #[cfg(target_os = "macos")]
     let _ = app.run_on_main_thread(|| unsafe { PacerCollapse() });
 }
@@ -97,6 +108,10 @@ extern "C" fn open(action: i32) {
     if let Some(a) = APP.get() {
         if action == 9 {
             let _ = a.emit("pacer-capsule-changed", ());
+            return;
+        }
+        if action == 8 {
+            hide_now(a);
             return;
         }
         if action == 7 {

@@ -112,6 +112,7 @@ static const UINT_PTR timerIdlePoll = 1;
 static const UINT_PTR timerHostPoll = 2;
 static const UINT_PTR timerIdleMorph = 3;
 static const UINT_PTR timerFade = 4;
+static const UINT_PTR timerExpandAnim = 5;
 static const UINT_PTR panelSubclassId = 100;
 
 static bool testing, fixtureMode, persist, editing, trayAdded;
@@ -181,6 +182,18 @@ static ULONGLONG fadeDuration = 180;
 static bool fading = false;
 static bool logicalVisible = false;
 static Rect fadeBaseFrame{};
+
+// Expand/collapse animation state (bar glide + panel curtain reveal & alpha).
+static bool expandAnimating = false;
+static double expandProgress = 0.0;     // 0 = collapsed, 1 = expanded
+static double expandFrom = 0.0;
+static double expandTo = 0.0;
+static ULONGLONG expandStart = 0;
+static ULONGLONG expandDuration = 200;
+static Rect expandBarFrom{};
+static Rect expandBarTo{};
+static Rect expandPanelTarget{};
+static bool expandHiding = false;
 
 static DWORD get(const wchar_t* key, const wchar_t* name, DWORD fallback) {
     DWORD v = 0, n = sizeof(v);
@@ -566,9 +579,10 @@ static void styleDropdownPanel() {
     style |= WS_POPUP | WS_THICKFRAME | WS_CLIPCHILDREN | WS_CLIPSIBLINGS;
     SetWindowLongPtrW(panel, GWL_STYLE, style);
     LONG_PTR ex = GetWindowLongPtrW(panel, GWL_EXSTYLE);
-    ex |= WS_EX_TOOLWINDOW;
+    ex |= WS_EX_TOOLWINDOW | WS_EX_LAYERED;
     ex &= ~WS_EX_APPWINDOW;
     SetWindowLongPtrW(panel, GWL_EXSTYLE, ex);
+    SetLayeredWindowAttributes(panel, 0, 255, LWA_ALPHA);
     const DWORD cornerRound = 2; // DWMWCP_ROUND
     DwmSetWindowAttribute(panel, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &cornerRound, sizeof(cornerRound));
     applyPanelDwmTheme();
@@ -932,6 +946,104 @@ static void applyVisibilityTransition(bool wantVisible, const Rect& targetBar, H
     }
 }
 
+static void resetPanelAnimSurface() {
+    if (!panel || testing) return;
+    SetWindowRgn(panel, nullptr, TRUE);
+    SetLayeredWindowAttributes(panel, 0, 255, LWA_ALPHA);
+}
+
+static void applyExpandFrame(double progress) {
+    const double eased = (expandTo > expandFrom)
+        ? (1.0 - std::pow(1.0 - progress, 3.0))
+        : (progress * progress * (3.0 - 2.0 * progress));
+    const double p = pacer_dock::unit(expandFrom + (expandTo - expandFrom) * eased);
+    expandProgress = p;
+
+    // 1. Smoothly glide/resize the floating bar in lockstep.
+    if (bar && !expandBarFrom.empty() && !expandBarTo.empty()) {
+        const Rect curBar = expandBarFrom.same(expandBarTo)
+            ? expandBarTo
+            : pacer_dock::mixRect(expandBarFrom, expandBarTo, p);
+        fadeBaseFrame = curBar;
+        if (barLayered) {
+            renderBar(&curBar);
+        } else {
+            SetWindowPos(bar, nullptr, curBar.left, curBar.top, curBar.width(), curBar.height(),
+                SWP_NOZORDER | SWP_NOACTIVATE);
+            updateBarRegion(curBar.width(), curBar.height(), px(barCornerRadiusLogical() * 2), false);
+        }
+    }
+
+    // 2. Smoothly reveal/hide the dropdown panel via clipped height + DWM alpha (zero WebView2 reflow).
+    if (panel && !testing && !expandPanelTarget.empty()) {
+        const int pw = expandPanelTarget.width();
+        const int ph = expandPanelTarget.height();
+        const int visH = std::max(1, static_cast<int>(std::llround(static_cast<double>(ph) * p)));
+        const int rad = px(12, dpiFor(panel));
+        HRGN clip = expandedUp
+            ? CreateRoundRectRgn(0, ph - visH, pw + 1, ph + 1, rad, rad)
+            : CreateRoundRectRgn(0, 0, pw + 1, visH + 1, rad, rad);
+        SetWindowRgn(panel, clip, TRUE);
+        const BYTE alpha = static_cast<BYTE>(std::llround(255.0 * p));
+        SetLayeredWindowAttributes(panel, 0, alpha, LWA_ALPHA);
+    }
+}
+
+static void advanceExpandAnim(ULONGLONG now) {
+    if (!expandAnimating) return;
+    const double raw = expandDuration > 0
+        ? static_cast<double>(now - expandStart) / static_cast<double>(expandDuration)
+        : 1.0;
+    const double t = pacer_dock::unit(raw);
+    applyExpandFrame(t);
+
+    if (t >= 1.0) {
+        if (bar) KillTimer(bar, timerExpandAnim);
+        expandAnimating = false;
+        expandProgress = expandTo;
+        if (expandTo >= 1.0) {
+            resetPanelAnimSurface();
+            if (bar && !expandBarTo.empty() && barLayered) {
+                fadeBaseFrame = expandBarTo;
+                renderBar(&expandBarTo);
+            }
+            expandHiding = false;
+        } else {
+            // Animation finished collapsing: notify Rust to invoke Tao's window.hide().
+            const bool shouldHide = expandHiding;
+            expandHiding = false;
+            if (shouldHide && navigate) {
+                navigate(8);
+            } else {
+                resetPanelAnimSurface();
+            }
+        }
+    }
+}
+
+static void startExpandAnim(bool show, const Rect& fromBar, const Rect& toBar, const Rect& targetPanel) {
+    if (!bar) return;
+    if (testing || !panel) {
+        KillTimer(bar, timerExpandAnim);
+        expandAnimating = false;
+        expandProgress = show ? 1.0 : 0.0;
+        expandHiding = false;
+        return;
+    }
+    expandBarFrom = fromBar.empty() ? toBar : fromBar;
+    expandBarTo = toBar;
+    expandPanelTarget = targetPanel.empty() ? windowRect(panel) : targetPanel;
+    expandFrom = expandAnimating ? expandProgress : (show ? 0.0 : 1.0);
+    expandTo = show ? 1.0 : 0.0;
+    expandHiding = !show;
+    const double span = std::max(0.25, std::abs(expandTo - expandFrom));
+    expandDuration = static_cast<ULONGLONG>(std::llround((show ? 210.0 : 170.0) * span));
+    expandStart = GetTickCount64();
+    expandAnimating = true;
+    applyExpandFrame(0.0);
+    SetTimer(bar, timerExpandAnim, 16, nullptr);
+}
+
 static void layout() {
     if (!bar || inLayout) return;
     inLayout = true;
@@ -1000,7 +1112,7 @@ static void layout() {
     }
     const bool geometryChanged = !targetBar.same(current);
     const bool visibilityChanged = (logicalVisible != wantVisible) || (!fading && (IsWindowVisible(bar) != 0) != wantVisible);
-    if (!idleMorphing && (geometryChanged || visibilityChanged || wantTopmost != isCurrentlyTopmost)) {
+    if (!idleMorphing && !expandAnimating && (geometryChanged || visibilityChanged || wantTopmost != isCurrentlyTopmost)) {
         if (visibilityChanged) {
             applyVisibilityTransition(wantVisible, targetBar, zOrder, flags);
         } else {
@@ -1019,7 +1131,7 @@ static void layout() {
     } else if (idleMorphing && visibilityChanged) {
         applyVisibilityTransition(wantVisible, targetBar, zOrder, flags | SWP_NOMOVE | SWP_NOSIZE);
     }
-    if (showDropdown && !targetPanel.empty()) {
+    if (showDropdown && !targetPanel.empty() && !expandAnimating) {
         const Rect curPanel = windowRect(panel);
         if (!targetPanel.same(curPanel)) {
             SetWindowPos(panel, nullptr, targetPanel.left, targetPanel.top,
@@ -1922,6 +2034,10 @@ static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             advanceFade(GetTickCount64());
             return 0;
         }
+        if (wp == timerExpandAnim) {
+            advanceExpandAnim(GetTickCount64());
+            return 0;
+        }
         return 0;
     case WM_LBUTTONDOWN: {
         RECT r;
@@ -1969,6 +2085,7 @@ static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         if (bar) {
             KillTimer(bar, timerIdlePoll);
             KillTimer(bar, timerFade);
+            KillTimer(bar, timerExpandAnim);
         }
         if (trayAdded) Shell_NotifyIconW(NIM_DELETE, &tray);
         if (gdipToken != 0) {
@@ -2057,13 +2174,66 @@ extern "C" void PacerPreparePresent() {
     if (testing || !bar || !panel) return;
     if (hostPid > 0 && !fixtureMode) readHostFrame();
     if (idleMinimized || idleMorphing) setIdleMinimized(false, false);
+
+    const bool reversing = expandAnimating && expandHiding;
+    const bool wasExpanded = !reversing && expanded && IsWindowVisible(panel) != 0;
+    const Rect fromBar = windowRect(bar);
     expanded = true;
+    expandHiding = false;
     dropdownFocus.hostActive = hostPid > 0 && foregroundPid() == static_cast<DWORD>(hostPid);
-    layout();
+
+    // Compute exact destination rects before Tao calls window.show().
+    const unsigned dpi = activeBarDpi();
+    const bool docked = !(prefs & 64) && anchor.edge != 0;
+    Rect hostWork{}, screenWork{};
+    const Rect baseBar = computeRestingBar(dpi, &hostWork, &screenWork, nullptr);
+    const int expandW = px(pacer_dock::clampCustomWidth(customWidth), dpi);
+    const int expandH = px(pacer_dock::clampCustomHeight(customHeight), dpi);
+    const int minPanelH = px(340, dpi);
+    const int gap = px(4, dpi);
+    Rect seed = baseBar;
+    if (docked && !hostWork.empty() && anchor.ratio > 0.3 && anchor.ratio < 0.7) {
+        const int cx = baseBar.midX();
+        seed = Rect{cx - expandW / 2, baseBar.top, cx + expandW / 2, baseBar.bottom};
+    }
+    const ExpandedLayout ex = pacer_dock::computeExpandedLayout(
+        seed, expandW, expandH, minPanelH, gap, hostWork, screenWork, docked ? anchor.edge : 0);
+    if (expandedUp != ex.expandUp) {
+        expandedUp = ex.expandUp;
+        SetWindowPos(panel, nullptr, 0, 0, 0, 0,
+            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    SetWindowPos(panel, nullptr, ex.panel.left, ex.panel.top,
+        ex.panel.width(), ex.panel.height(), SWP_NOZORDER | SWP_NOACTIVATE);
+    if (!wasExpanded || reversing) {
+        logicalVisible = true;
+        fadeAlpha = 1.0;
+        fading = false;
+        KillTimer(bar, timerFade);
+        startExpandAnim(true, fromBar, ex.bar, ex.panel);
+    } else {
+        layout();
+    }
+}
+extern "C" int PacerBeginCollapse() {
+    if (testing || !bar || !panel || !expanded || IsWindowVisible(panel) == 0) return 0;
+    if (expandAnimating && expandHiding) return 1;
+    const unsigned dpi = activeBarDpi();
+    Rect hostWork{}, screenWork{};
+    const Rect resting = computeRestingBar(dpi, &hostWork, &screenWork, nullptr);
+    const Rect curBar = windowRect(bar);
+    const Rect curPanel = windowRect(panel);
+    startExpandAnim(false, curBar, resting, curPanel);
+    return 1;
 }
 extern "C" void PacerAfterCollapse() {
     if (testing || !bar) return;
+    KillTimer(bar, timerExpandAnim);
+    expandAnimating = false;
+    expandProgress = 0.0;
+    expandHiding = false;
     expanded = false;
+    resetPanelAnimSurface();
     layout();
     configureIdleTimer();
 }
